@@ -1,0 +1,530 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+/// Compile-time `@NoGC` proof: exercises every `@NoGC` color, clip, slice, surface, shape, blit, and text API
+/// using exclusively stack-allocated arrays (`Array[T, N]`) with zero GC allocations.
+@NoGC
+fun ExerciseBareMetalNoGcPipeline() -> Bool {
+	let c565 = Rgb888To565(255, 128, 0)
+	let r8 = Rgb565ToR(c565)
+	let g8 = Rgb565ToG(c565)
+	let b8 = Rgb565ToB(c565)
+	let mid565 = LerpRgb565(RGB565_BLACK, c565, 128)
+	let ab565 = AlphaBlend565(RGB565_BLUE, c565, 180)
+	if r8 == 0u8 || g8 == 0u8 || b8 != 0u8 || mid565 == 0u16 || ab565 == 0u16 {
+		return false
+	}
+
+	let cRgba = Rgba(200, 100, 50, 128)
+	let blended = AlphaBlendRgba(Rgb(10, 20, 30), cRgba)
+	if RgbaToA(blended) != 255u8 { return false }
+
+	let clipA = ClipRect.New(0, 0, 32, 32)
+	let clipB = ClipRect.New(4, 4, 24, 24)
+	let inter = clipA.Intersect(clipB)
+	if !inter.Contains(10, 10) || inter.Contains(2, 2) { return false }
+
+	// 1. RGB565 Surface on stack Array[U16, 1024] (32x32)
+	var fb565: Array[U16, 1024] = Array.Zero()
+	var slice565 = unsafe { MutSlice[U16].FromRaw(fb565.AsPtr(), fb565.Len()) }
+	let sub565 = slice565.Sub(0, 16)
+	if sub565.Len() != 16 { return false }
+	var s565 = Surface565.New(slice565, 32, 32)
+	s565.Clear(RGB565_BLACK)
+	s565.SetClip(inter)
+	s565.SetPixel(5, 5, RGB565_WHITE)
+	s565.HLine(6, 5, 10, RGB565_RED)
+	s565.VLine(5, 6, 10, RGB565_GREEN)
+	s565.DrawLine(4, 4, 27, 27, RGB565_BLUE)
+	s565.DrawRect(6, 6, 12, 10, RGB565_YELLOW)
+	s565.FillRect(8, 8, 6, 4, RGB565_CYAN)
+	s565.DrawRoundedRect(4, 16, 12, 10, 3, RGB565_WHITE)
+	s565.FillRoundedRect(16, 16, 10, 10, 2, RGB565_MAGENTA)
+	s565.DrawCircle(16, 10, 4, RGB565_WHITE)
+	s565.FillCircle(22, 10, 3, RGB565_GREEN)
+	s565.DrawTriangle(6, 20, 12, 20, 9, 25, RGB565_RED)
+	s565.FillTriangle(6, 20, 12, 20, 9, 25, RGB565_RED)
+	s565.ResetClip()
+	s565.DrawChar(0, 0, b'L', RGB565_WHITE, 1)
+	s565.DrawText(6, 0, "in\n2D", RGB565_WHITE, 1)
+	if s565.GetPixel(0, 0) != RGB565_WHITE { return false }
+
+	// 2. RGBA8888 Surface on stack Array[U32, 256] (16x16)
+	var fbRgba: Array[U32, 256] = Array.Zero()
+	let sliceRgba = unsafe { MutSlice[U32].FromRaw(fbRgba.AsPtr(), fbRgba.Len()) }
+	var sRgba = SurfaceRgba.New(sliceRgba, 16, 16)
+	sRgba.Clear(COLOR_BLACK)
+	sRgba.BlendRect(2, 2, 8, 8, Rgba(255, 0, 0, 128))
+	sRgba.BlendPixel(4, 4, Rgba(0, 255, 0, 128))
+	sRgba.DrawText(1, 1, "Hi", COLOR_WHITE, 1)
+	if RgbaToR(sRgba.GetPixel(2, 2)) == 0u8 { return false }
+
+	// 3. Mono1 SSD1306 Page Surface on stack Array[U8, 256] (64x32 -> 4 pages * 64 = 256 bytes)
+	var fbMono: Array[U8, 256] = Array.Zero()
+	let sliceMono = unsafe { MutSlice[U8].FromRaw(fbMono.AsPtr(), fbMono.Len()) }
+	var sMono = SurfaceMono.New(sliceMono, 64, 32)
+	sMono.Clear(false)
+	sMono.DrawRoundedRect(0, 0, 64, 32, 4, true)
+	sMono.DrawText(4, 4, "OLED\nOK!", true, 1)
+	sMono.InvertRect(4, 4, 24, 8)
+	if MonoBufferLen(128, 64, .Ssd1306Page) != 1024 { return false }
+	if TextWidth("AB", 2) != 22 || TextHeight("A\nB", 1) != 15 { return false }
+	Font5x7Pixel(b'A', 2, 0)
+}
+
+@Test
+fun TestNoGcCompileAndRuntimeVerification(t: ^testing.Test) {
+	t.Assert(ExerciseBareMetalNoGcPipeline(), "@NoGC bare-metal pipeline should succeed with zero heap allocations")
+}
+
+@Test
+fun TestColorConversionsAndAlphaBlending(t: ^testing.Test) {
+	// Primary RGB888 <-> RGB565 conversions & clamping
+	t.Equal(Rgb888To565(255, 0, 0), 0xf800u16)
+	t.Equal(Rgb888To565(0, 255, 0), 0x07e0u16)
+	t.Equal(Rgb888To565(0, 0, 255), 0x001fu16)
+	t.Equal(Rgb888To565(255, 255, 255), 0xffffu16)
+	t.Equal(Rgb888To565(0, 0, 0), 0x0000u16)
+	t.Equal(Rgb888To565(500, -20, 300), 0xf81fu16)
+
+	t.Equal(Rgb565ToR(0xffffu16), 255u8)
+	t.Equal(Rgb565ToG(0xffffu16), 255u8)
+	t.Equal(Rgb565ToB(0xffffu16), 255u8)
+	t.Equal(Rgb565ToR(0x0000u16), 0u8)
+	t.Equal(Rgb565ToG(0x0000u16), 0u8)
+	t.Equal(Rgb565ToB(0x0000u16), 0u8)
+
+	// Exhaustive 65,536 RGB565 round-trip bijection check
+	var code = 0
+	for code < 65536 {
+		let c = code as U16
+		let rt = Rgb888To565(Rgb565ToR(c) as I64, Rgb565ToG(c) as I64, Rgb565ToB(c) as I64)
+		if rt != c {
+			t.Fail("RGB565 round-trip mismatch")
+		}
+		code += 1
+	}
+
+	// LerpRgb565 endpoints, clamping & midpoint
+	t.Equal(LerpRgb565(RGB565_RED, RGB565_BLUE, 0), RGB565_RED)
+	t.Equal(LerpRgb565(RGB565_RED, RGB565_BLUE, -100), RGB565_RED)
+	t.Equal(LerpRgb565(RGB565_RED, RGB565_BLUE, 256), RGB565_BLUE)
+	t.Equal(LerpRgb565(RGB565_RED, RGB565_BLUE, 999), RGB565_BLUE)
+	t.Equal(LerpRgb565(RGB565_WHITE, RGB565_WHITE, 128), RGB565_WHITE)
+	let mid = LerpRgb565(0x0000u16, 0xffffu16, 128)
+	t.Equal(mid as I64 >> 11 & 0x1f, 16)
+	t.Equal(mid as I64 >> 5 & 0x3f, 32)
+	t.Equal(mid as I64 & 0x1f, 16)
+
+	// RGBA8888 packing & Porter-Duff source-over alpha blending
+	let px = Rgba(0x12, 0x34, 0x56, 0x78)
+	t.Equal(px, 0x12345678u32)
+	t.Equal(RgbaToR(px), 0x12u8)
+	t.Equal(RgbaToG(px), 0x34u8)
+	t.Equal(RgbaToB(px), 0x56u8)
+	t.Equal(RgbaToA(px), 0x78u8)
+
+	// Alpha 0 -> dst unchanged; Alpha 255 -> src overwrites
+	let dstOpaque = Rgba(40, 80, 120, 255)
+	t.Equal(AlphaBlendRgba(dstOpaque, Rgba(255, 0, 0, 0)), dstOpaque)
+	t.Equal(AlphaBlendRgba(dstOpaque, Rgba(255, 0, 0, 255)), Rgba(255, 0, 0, 255))
+
+	// Same-color blend must never darken across any intensity 0..=255
+	var v = 0
+	for v <= 255 {
+		let same = AlphaBlendRgba(Rgba(v, v, v, 255), Rgba(v, v, v, 137))
+		t.Equal(same, Rgba(v, v, v, 255))
+		v += 17
+	}
+
+	// Blending translucent source over transparent (0,0,0,0) preserves straight RGB without black darkening
+	let overTransparent = AlphaBlendRgba(COLOR_TRANSPARENT, Rgba(200, 100, 50, 128))
+	t.Equal(overTransparent, Rgba(200, 100, 50, 128))
+
+	// Blending 50% red over opaque blue -> (~128, 0, ~127, 255)
+	let purple = AlphaBlendRgba(Rgba(0, 0, 255, 255), Rgba(255, 0, 0, 128))
+	t.Equal(RgbaToR(purple), 128u8)
+	t.Equal(RgbaToG(purple), 0u8)
+	t.Equal(RgbaToB(purple), 127u8)
+	t.Equal(RgbaToA(purple), 255u8)
+}
+
+@Test
+fun TestClippingAndOutOfBoundsSafety(t: ^testing.Test) {
+	let a = ClipRect.New(10, 20, 30, 40)
+	let b = ClipRect.New(25, 35, 50, 50)
+	let inter = a.Intersect(b)
+	t.Assert(inter == ClipRect.New(25, 35, 15, 25))
+	t.Equal(inter.x, 25)
+	t.Equal(inter.y, 35)
+	t.Equal(inter.w, 15)
+	t.Equal(inter.h, 25)
+	t.Assert(a.Contains(10, 20))
+	t.Assert(a.Contains(39, 59))
+	t.Assert(!a.Contains(40, 59))
+	t.Assert(!a.Contains(39, 60))
+	t.Assert(a.ContainsRect(inter))
+
+	// Touching edges are disjoint (half-open [x, x+w))
+	let touching = a.Intersect(ClipRect.New(40, 20, 10, 10))
+	t.Assert(touching.IsEmpty(), "touching right edge must yield empty intersection")
+	let negRect = ClipRect.New(0, 0, -5, 10)
+	t.Assert(negRect.IsEmpty())
+	t.Assert(!negRect.Contains(0, 0))
+
+	// Pitched surface (width=12, height=10, stride=16) with guard tail and active sub-clip (3, 2, 6, 5)
+	let sentinel = 0x5aa5u16
+	var raw: Array[U16, 180] = Array.Zero()
+	var idx = 0
+	for idx < raw.Len() {
+		raw.Set(idx, sentinel)
+		idx += 1
+	}
+	let buf = unsafe { MutSlice[U16].FromRaw(raw.AsPtr(), raw.Len()) }
+	var surf = Surface565.NewWithStride(buf, 12, 10, 16)
+	let clip = ClipRect.New(3, 2, 6, 5)
+	surf.SetClip(clip)
+
+	// Throw out-of-bounds & negative shapes across every primitive
+	surf.Clear(RGB565_BLACK)
+	surf.SetPixel(-10, -10, RGB565_RED)
+	surf.SetPixel(3, 1, RGB565_RED)
+	surf.SetPixel(100, 100, RGB565_RED)
+	surf.HLine(-50, 3, 200, RGB565_WHITE)
+	surf.VLine(4, -50, 200, RGB565_GREEN)
+	surf.DrawLine(-30, -20, 40, 50, RGB565_BLUE)
+	surf.DrawRect(-5, -5, 30, 30, RGB565_YELLOW)
+	surf.FillRect(-5, -5, 30, 30, RGB565_CYAN)
+	surf.DrawRoundedRect(0, 0, 12, 10, 4, RGB565_RED)
+	surf.FillRoundedRect(0, 0, 12, 10, 4, RGB565_RED)
+	surf.DrawCircle(5, 4, 20, RGB565_GREEN)
+	surf.FillCircle(5, 4, 20, RGB565_GREEN)
+	surf.FillTriangle(-20, -20, 40, 0, 5, 40, RGB565_WHITE)
+	surf.DrawText(-4, 0, "CLIPPED\nTEXT!", RGB565_BLUE, 2)
+
+	// Verify ZERO bytes outside clip (including stride padding columns 12..16 and tail 160..180!) were touched
+	var row = 0
+	for row < 10 {
+		var col = 0
+		for col < 16 {
+			let val = raw.Get(row * 16 + col) ?? 0u16
+			if col < 12 && clip.Contains(col, row) {
+				t.NotEqual(val, sentinel, "inside clip should have been drawn")
+			} else {
+				t.Equal(val, sentinel, "outside clip or in stride padding must remain untouched")
+			}
+			col += 1
+		}
+		row += 1
+	}
+	var tail = 160
+	for tail < 180 {
+		t.Equal(raw.Get(tail) ?? 0u16, sentinel, "guard tail must remain untouched")
+		tail += 1
+	}
+
+	// Under-sized buffer safety: claiming 100x100 on a 10-element slice must clamp height to 0 and never write
+	var tiny: Array[U32, 10] = Array.Zero()
+	let tinySlice = unsafe { MutSlice[U32].FromRaw(tiny.AsPtr(), tiny.Len()) }
+	var safeSurf = SurfaceRgba.New(tinySlice, 100, 100)
+	t.Equal(safeSurf.Width(), 0)
+	t.Equal(safeSurf.Height(), 0)
+	safeSurf.FillRect(0, 0, 50, 50, COLOR_RED)
+	t.Equal(tiny.Get(0) ?? 1u32, 0u32)
+}
+
+@Test
+fun TestLineRectCircleRoundedRectAndTriangleInvariants(t: ^testing.Test) {
+	// 1. Bresenham line across all 8 octants: exact pixel count == max(|dx|, |dy|) + 1 & endpoints hit
+	var buf: Array[U32, 400] = Array.Zero()
+	let sl = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
+	var s = SurfaceRgba.New(sl, 20, 20)
+
+	let endpoints: List[struct(I64, I64, I64, I64)] = [.(2, 2, 15, 6), .(2, 2, 6, 15), .(15, 2, 2, 6), .(15, 2, 11, 15), .(15, 15, 2, 11), .(15, 15, 11, 2), .(2, 15, 15, 11), .(2, 15, 6, 2), .(3, 9, 17, 9), .(9, 3, 9, 17), .(7, 7, 7, 7)]
+	for ep in endpoints {
+		s.Clear(0u32)
+		s.DrawLine(ep.0, ep.1, ep.2, ep.3, COLOR_WHITE)
+		t.Equal(s.GetPixel(ep.0, ep.1), COLOR_WHITE)
+		t.Equal(s.GetPixel(ep.2, ep.3), COLOR_WHITE)
+		var lit = 0
+		var y = 0
+		for y < 20 {
+			var x = 0
+			for x < 20 {
+				if s.GetPixel(x, y) == COLOR_WHITE {
+					lit += 1
+				}
+				x += 1
+			}
+			y += 1
+		}
+		let expected = MaxI64(AbsI64(ep.2 - ep.0), AbsI64(ep.3 - ep.1)) + 1
+		t.Equal(lit, expected)
+	}
+
+	// 2. Circle 8-way symmetry and DrawCircle subset-of-FillCircle boundary invariant
+	var cBuf1: Array[U16, 441] = Array.Zero()
+	var cBuf2: Array[U16, 441] = Array.Zero()
+	var outline = unsafe { Surface565.FromRaw(cBuf1.AsPtr(), cBuf1.Len(), 21, 21) }
+	var filled = unsafe { Surface565.FromRaw(cBuf2.AsPtr(), cBuf2.Len(), 21, 21) }
+	outline.DrawCircle(10, 10, 6, RGB565_WHITE)
+	filled.FillCircle(10, 10, 6, RGB565_WHITE)
+
+	var dy = -6
+	for dy <= 6 {
+		var dx = -6
+		for dx <= 6 {
+			let p = outline.GetPixel(10 + dx, 10 + dy)
+			// 8-way symmetry
+			t.Equal(p, outline.GetPixel(10 - dx, 10 + dy))
+			t.Equal(p, outline.GetPixel(10 + dx, 10 - dy))
+			t.Equal(p, outline.GetPixel(10 + dy, 10 + dx))
+			if p != 0u16 {
+				t.Equal(filled.GetPixel(10 + dx, 10 + dy), RGB565_WHITE, "every outline pixel must be filled")
+			}
+			dx += 1
+		}
+		dy += 1
+	}
+
+	// 3. RoundedRect corner clipping, 4-way symmetry, and outline-in-fill boundary invariant
+	outline.Clear(0u16)
+	filled.Clear(0u16)
+	outline.DrawRoundedRect(2, 3, 14, 10, 3, RGB565_GREEN)
+	filled.FillRoundedRect(2, 3, 14, 10, 3, RGB565_GREEN)
+	// Extreme sharp corners (2, 3), (15, 3), (2, 12), (15, 12) must be clipped off when r=3
+	t.Equal(filled.GetPixel(2, 3), 0u16)
+	t.Equal(filled.GetPixel(15, 3), 0u16)
+	t.Equal(filled.GetPixel(2, 12), 0u16)
+	t.Equal(filled.GetPixel(15, 12), 0u16)
+	// Center & straight mid-edges must be lit
+	t.Equal(filled.GetPixel(8, 7), RGB565_GREEN)
+	t.Equal(outline.GetPixel(8, 3), RGB565_GREEN)
+	t.Equal(outline.GetPixel(8, 12), RGB565_GREEN)
+	var ry = 0
+	for ry < 10 {
+		var rx = 0
+		for rx < 14 {
+			let fpx = filled.GetPixel(2 + rx, 3 + ry)
+			t.Equal(fpx, filled.GetPixel(2 + (13 - rx), 3 + ry))
+			t.Equal(fpx, filled.GetPixel(2 + rx, 3 + (9 - ry)))
+			if outline.GetPixel(2 + rx, 3 + ry) != 0u16 {
+				t.Equal(fpx, RGB565_GREEN, "rounded-rect outline must lie inside fill")
+			}
+			rx += 1
+		}
+		ry += 1
+	}
+
+	// 4. FillTriangle CW vs CCW winding invariance & exact right-triangle pixel count
+	outline.Clear(0u16)
+	filled.Clear(0u16)
+	// Right triangle (2, 2) - (8, 2) - (2, 8): side length 7 -> 7*8/2 = 28 integer lattice points!
+	outline.FillTriangle(2, 2, 8, 2, 2, 8, RGB565_RED)
+	filled.FillTriangle(2, 2, 2, 8, 8, 2, RGB565_RED)
+	var triCount = 0
+	var ty = 0
+	for ty < 21 {
+		var tx = 0
+		for tx < 21 {
+			let pCw = outline.GetPixel(tx, ty)
+			let pCcw = filled.GetPixel(tx, ty)
+			t.Equal(pCw, pCcw, "FillTriangle must be winding-order invariant")
+			if pCw == RGB565_RED {
+				triCount += 1
+			}
+			tx += 1
+		}
+		ty += 1
+	}
+	t.Equal(triCount, 28)
+	t.Equal(outline.GetPixel(2, 2), RGB565_RED)
+	t.Equal(outline.GetPixel(8, 2), RGB565_RED)
+	t.Equal(outline.GetPixel(2, 8), RGB565_RED)
+}
+
+@Test
+fun TestSurfaceMonoSsd1306AndRowMajorLayouts(t: ^testing.Test) {
+	// 16x16 in SSD1306 vertical page layout (2 pages * 16 cols = 32 bytes)
+	var pageStore: Array[U8, 32] = Array.Zero()
+	// 16x16 in RowMajor packed MSB-first layout (16 rows * 2 bytes = 32 bytes)
+	var rowStore: Array[U8, 32] = Array.Zero()
+
+	t.Equal(MonoBufferLen(16, 16, .Ssd1306Page), 32)
+	t.Equal(MonoBufferLen(16, 16, .RowMajor), 32)
+
+	var sPage = unsafe { SurfaceMono.FromRaw(pageStore.AsPtr(), pageStore.Len(), 16, 16, .Ssd1306Page) }
+	var sRow = unsafe { SurfaceMono.FromRaw(rowStore.AsPtr(), rowStore.Len(), 16, 16, .RowMajor) }
+
+	// Check exact hardware bit positions first
+	sPage.SetPixel(3, 0, true)
+	sPage.SetPixel(3, 7, true)
+	sPage.SetPixel(3, 8, true)
+	t.Equal(pageStore.Get(3) ?? 0u8, 0x81u8)
+	t.Equal(pageStore.Get(16 + 3) ?? 0u8, 0x01u8)
+
+	sRow.SetPixel(0, 0, true)
+	sRow.SetPixel(7, 0, true)
+	sRow.SetPixel(8, 0, true)
+	t.Equal(rowStore.Get(0) ?? 0u8, 0x81u8)
+	t.Equal(rowStore.Get(1) ?? 0u8, 0x80u8)
+
+	// Draw identical complex scene on both layouts and verify 100% logical pixel equivalence
+	sPage.Clear(false)
+	sRow.Clear(false)
+	sPage.DrawRect(0, 0, 16, 16, true)
+	sRow.DrawRect(0, 0, 16, 16, true)
+	sPage.DrawLine(0, 0, 15, 15, true)
+	sRow.DrawLine(0, 0, 15, 15, true)
+	sPage.DrawChar(5, 4, b'A', true, 1)
+	sRow.DrawChar(5, 4, b'A', true, 1)
+	sPage.InvertRect(4, 4, 8, 8)
+	sRow.InvertRect(4, 4, 8, 8)
+
+	var y = 0
+	for y < 16 {
+		var x = 0
+		for x < 16 {
+			t.Equal(sPage.GetPixel(x, y), sRow.GetPixel(x, y))
+			x += 1
+		}
+		y += 1
+	}
+}
+
+@Test
+fun TestBlitOverlapKeyedAndAlpha(t: ^testing.Test) {
+	// 4x4 sprite blitted at negative offset (-1, -1) and overlapping self-scroll
+	var spriteBuf: Array[U16, 16] = Array.Zero()
+	var sprite = unsafe { Surface565.FromRaw(spriteBuf.AsPtr(), spriteBuf.Len(), 4, 4) }
+	sprite.Clear(RGB565_MAGENTA)
+	sprite.FillRect(1, 1, 2, 2, RGB565_GREEN)
+
+	var dstBuf: Array[U16, 64] = Array.Zero()
+	var dst = unsafe { Surface565.FromRaw(dstBuf.AsPtr(), dstBuf.Len(), 8, 8) }
+	dst.Clear(RGB565_BLUE)
+
+	// Color-keyed blit skips RGB565_MAGENTA border and writes 2x2 green center
+	dst.BlitKeyed(2, 3, sprite, RGB565_MAGENTA)
+	t.Equal(dst.GetPixel(2, 3), RGB565_BLUE)
+	t.Equal(dst.GetPixel(3, 4), RGB565_GREEN)
+	t.Equal(dst.GetPixel(4, 5), RGB565_GREEN)
+
+	// Negative-offset clipped blit (-1, -1): sprite (1,1)->(0,0) and (2,2)->(1,1) are GREEN; (3,3)->(2,2) is MAGENTA
+	dst.Clear(RGB565_BLACK)
+	dst.Blit(-1, -1, sprite)
+	t.Equal(dst.GetPixel(0, 0), RGB565_GREEN)
+	t.Equal(dst.GetPixel(1, 1), RGB565_GREEN)
+	t.Equal(dst.GetPixel(2, 2), RGB565_MAGENTA)
+	t.Equal(dst.GetPixel(3, 3), RGB565_BLACK)
+
+	// Overlapping self-blit: shift entire 8x8 surface down-right by (+2, +1)
+	dst.Clear(0u16)
+	dst.SetPixel(1, 1, 0x1111u16)
+	dst.SetPixel(2, 1, 0x2222u16)
+	dst.SetPixel(3, 2, 0x3333u16)
+	dst.Blit(2, 1, dst)
+	t.Equal(dst.GetPixel(3, 2), 0x1111u16)
+	t.Equal(dst.GetPixel(4, 2), 0x2222u16)
+	t.Equal(dst.GetPixel(5, 3), 0x3333u16)
+
+	// Alpha-blended RGBA8888 blit
+	var rgbaDstBuf: Array[U32, 16] = Array.Zero()
+	var rgbaSrcBuf: Array[U32, 4] = Array.Zero()
+	var rgbaDst = unsafe { SurfaceRgba.FromRaw(rgbaDstBuf.AsPtr(), rgbaDstBuf.Len(), 4, 4) }
+	var rgbaSrc = unsafe { SurfaceRgba.FromRaw(rgbaSrcBuf.AsPtr(), rgbaSrcBuf.Len(), 2, 2) }
+	rgbaDst.Clear(Rgba(0, 0, 255, 255))
+	rgbaSrc.Clear(Rgba(255, 0, 0, 128))
+	rgbaDst.BlitAlpha(1, 1, rgbaSrc)
+	t.Equal(rgbaDst.GetPixel(0, 0), Rgba(0, 0, 255, 255))
+	t.Equal(RgbaToR(rgbaDst.GetPixel(1, 1)), 128u8)
+	t.Equal(RgbaToB(rgbaDst.GetPixel(1, 1)), 127u8)
+}
+
+@Test
+fun TestBuiltin5x7AsciiFontAndScaling(t: ^testing.Test) {
+	// Space (0x20) is empty; all 94 printable non-space ASCII glyphs (0x21..=0x7E) are non-empty and fit in 5x7
+	t.Equal(Font5x7Glyph(b' '), 0u64)
+	var code = 0x21
+	for code <= 0x7e {
+		let g = Font5x7Glyph(code as U8)
+		t.NotEqual(g, 0u64, "every non-space printable ASCII glyph must be non-empty")
+		var r = 0
+		for r < 7 {
+			let rowByte = g >> ((6 - r) * 8) as U64 & 0xffu64
+			t.Assert(rowByte <= 0x1fu64, "each glyph row must fit in 5 bits")
+			r += 1
+		}
+		code += 1
+	}
+	// Non-printable bytes fall back to '?'
+	t.Equal(Font5x7Glyph(0x01u8), Font5x7Glyph(b'?'))
+	t.Equal(Font5x7Glyph(0x7fu8), Font5x7Glyph(b'?'))
+
+	// Verify 2x scaled glyph rendering expands every 1x pixel to a 2x2 block
+	var c1 = CanvasRgba.New(16, 16)
+	var c2 = CanvasRgba.New(32, 32)
+	c1.DrawChar(1, 2, b'A', COLOR_WHITE, 1)
+	c2.DrawChar(2, 4, b'A', COLOR_WHITE, 2)
+	var row = 0
+	for row < 7 {
+		var col = 0
+		for col < 5 {
+			let lit = Font5x7Pixel(b'A', col, row)
+			let expected = if lit { COLOR_WHITE } else { COLOR_TRANSPARENT }
+			t.Equal(c1.GetPixel(1 + col, 2 + row), expected)
+			t.Equal(c2.GetPixel(2 + col * 2, 4 + row * 2), expected)
+			t.Equal(c2.GetPixel(2 + col * 2 + 1, 4 + row * 2 + 1), expected)
+			col += 1
+		}
+		row += 1
+	}
+
+	// Verify `\n` multi-line wrapping & `DrawTextWrapped` maxWidth wrapping
+	var multi = Canvas565.New(32, 24)
+	multi.DrawText(0, 0, "I\nI", RGB565_WHITE, 1)
+	// 'I' top bar center is at (col=2, row=0) -> line 1 at (2, 0), line 2 at (2, 8)
+	t.Equal(multi.GetPixel(2, 0), RGB565_WHITE)
+	t.Equal(multi.GetPixel(2, 8), RGB565_WHITE)
+
+	var wrapped = Canvas565.New(32, 24)
+	// maxWidth = 10 fits only 1 glyph per line (2nd glyph at x=6 has 6+5=11 > 10 -> wraps to y=8)
+	wrapped.DrawTextWrapped(0, 0, 10, "II", RGB565_GREEN, 1)
+	t.Equal(wrapped.GetPixel(2, 0), RGB565_GREEN)
+	t.Equal(wrapped.GetPixel(2, 8), RGB565_GREEN)
+	t.Equal(wrapped.GetPixel(8, 0), RGB565_BLACK)
+}
+
+@Test
+fun TestHostedCanvasesAndPpmExporters(t: ^testing.Test) {
+	var canvas = CanvasRgba.NewFilled(2, 2, COLOR_BLACK)
+	canvas.SetPixel(0, 0, COLOR_RED)
+	canvas.SetPixel(1, 0, COLOR_GREEN)
+	canvas.SetPixel(0, 1, COLOR_BLUE)
+	canvas.SetPixel(1, 1, COLOR_WHITE)
+
+	let p3 = canvas.ToPpmP3()
+	t.Equal(p3, "P3\n2 2\n255\n255 0 0 0 255 0\n0 0 255 255 255 255\n")
+
+	let p6 = canvas.ToPpmP6()
+	// Header "P6\n2 2\n255\n" is 11 bytes + 2*2*3 (12 RGB bytes) = 23 bytes
+	t.Equal(p6.Len(), 23)
+	t.Equal(p6.Get(0) ?? 0u8, b'P')
+	t.Equal(p6.Get(1) ?? 0u8, b'6')
+	// Pixel (0, 0) = RED (255, 0, 0) at offset 11..14
+	t.Equal(p6.Get(11) ?? 0u8, 255u8)
+	t.Equal(p6.Get(12) ?? 0u8, 0u8)
+	t.Equal(p6.Get(13) ?? 0u8, 0u8)
+	// Pixel (1, 1) = WHITE (255, 255, 255) at offset 20..23
+	t.Equal(p6.Get(20) ?? 0u8, 255u8)
+	t.Equal(p6.Get(21) ?? 0u8, 255u8)
+	t.Equal(p6.Get(22) ?? 0u8, 255u8)
+
+	// Canvas565 + PPM export
+	var c565 = Canvas565.New(2, 1)
+	c565.SetPixel(0, 0, RGB565_RED)
+	c565.SetPixel(1, 0, RGB565_BLUE)
+	t.Equal(c565.ToPpmP3(), "P3\n2 1\n255\n255 0 0 0 0 255\n")
+	t.Equal(c565.ToPpmP6().Len(), 11 + 6)
+}

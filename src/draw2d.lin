@@ -1,0 +1,3419 @@
+//! Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (RGB565 / RGBA8888 / Mono1),
+//! rectangle clipping, built-in 5x7 ASCII bitmap font renderer, and hosted Canvas + PPM exporters.
+
+// --- Color Constants ---
+
+pub const COLOR_TRANSPARENT: U32 = 0x00000000u32
+pub const COLOR_BLACK: U32 = 0x000000ffu32
+pub const COLOR_WHITE: U32 = 0xffffffffu32
+pub const COLOR_RED: U32 = 0xff0000ffu32
+pub const COLOR_GREEN: U32 = 0x00ff00ffu32
+pub const COLOR_BLUE: U32 = 0x0000ffffu32
+pub const COLOR_YELLOW: U32 = 0xffff00ffu32
+pub const COLOR_CYAN: U32 = 0x00ffffffu32
+pub const COLOR_MAGENTA: U32 = 0xff00ffffu32
+
+pub const RGB565_BLACK: U16 = 0x0000u16
+pub const RGB565_WHITE: U16 = 0xffffu16
+pub const RGB565_RED: U16 = 0xf800u16
+pub const RGB565_GREEN: U16 = 0x07e0u16
+pub const RGB565_BLUE: U16 = 0x001fu16
+pub const RGB565_YELLOW: U16 = 0xffe0u16
+pub const RGB565_CYAN: U16 = 0x07ffu16
+pub const RGB565_MAGENTA: U16 = 0xf81fu16
+
+pub const FONT_5X7_WIDTH: I64 = 5
+pub const FONT_5X7_HEIGHT: I64 = 7
+pub const FONT_5X7_ADVANCE_X: I64 = 6
+pub const FONT_5X7_ADVANCE_Y: I64 = 8
+
+// --- Internal Integer Helpers (`@NoGC`) ---
+
+@NoGC
+fun MinI64(a: I64, b: I64) -> I64 {
+	if a < b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun MaxI64(a: I64, b: I64) -> I64 {
+	if a > b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun AbsI64(a: I64) -> I64 {
+	if a < 0 {
+		-a
+	} else {
+		a
+	}
+}
+
+@NoGC
+fun ClampI64(v: I64, lo: I64, hi: I64) -> I64 {
+	if v < lo {
+		lo
+	} else if v > hi {
+		hi
+	} else {
+		v
+	}
+}
+
+// --- `@NoGC` Color & Pixel Conversions ---
+
+/// Packs 8-bit `r, g, b` (`0..=255`, clamped) into a 16-bit `RGB565` pixel (`RRRRRGGGGGGBBBBB`).
+@NoGC
+pub fun Rgb888To565(r: I64, g: I64, b: I64) -> U16 {
+	let rc = ClampI64(r, 0, 255)
+	let gc = ClampI64(g, 0, 255)
+	let bc = ClampI64(b, 0, 255)
+	((rc >> 3 & 0x1f) << 11 | (gc >> 2 & 0x3f) << 5 | bc >> 3 & 0x1f) as U16
+}
+
+/// Extracts the 8-bit red channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToR(c: U16) -> U8 {
+	let r5 = c as I64 >> 11 & 0x1f
+	(r5 << 3 | r5 >> 2) as U8
+}
+
+/// Extracts the 8-bit green channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToG(c: U16) -> U8 {
+	let g6 = c as I64 >> 5 & 0x3f
+	(g6 << 2 | g6 >> 4) as U8
+}
+
+/// Extracts the 8-bit blue channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToB(c: U16) -> U8 {
+	let b5 = c as I64 & 0x1f
+	(b5 << 3 | b5 >> 2) as U8
+}
+
+/// Packs 8-bit `r, g, b, a` (`0..=255`, clamped) into a 32-bit `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun Rgba(r: I64, g: I64, b: I64, a: I64) -> U32 {
+	let rc = ClampI64(r, 0, 255) as U32
+	let gc = ClampI64(g, 0, 255) as U32
+	let bc = ClampI64(b, 0, 255) as U32
+	let ac = ClampI64(a, 0, 255) as U32
+	rc << 24u32 | gc << 16u32 | bc << 8u32 | ac
+}
+
+/// Packs opaque 8-bit `r, g, b` (`a = 255`) into a 32-bit `RGBA8888` pixel (`0xRRGGBBFF`).
+@NoGC
+pub fun Rgb(r: I64, g: I64, b: I64) -> U32 {
+	Rgba(r, g, b, 255)
+}
+
+/// Extracts the 8-bit red channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToR(c: U32) -> U8 {
+	(c >> 24u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit green channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToG(c: U32) -> U8 {
+	(c >> 16u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit blue channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToB(c: U32) -> U8 {
+	(c >> 8u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit alpha channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToA(c: U32) -> U8 {
+	(c & 0xffu32) as U8
+}
+
+/// Converts an `RGB565` pixel to an opaque `RGBA8888` pixel (`a = 255`).
+@NoGC
+pub fun Rgb565ToRgba(c: U16) -> U32 {
+	Rgba(Rgb565ToR(c) as I64, Rgb565ToG(c) as I64, Rgb565ToB(c) as I64, 255)
+}
+
+/// Converts the RGB channels of an `RGBA8888` pixel to `RGB565`.
+@NoGC
+pub fun RgbaTo565(c: U32) -> U16 {
+	Rgb888To565(RgbaToR(c) as I64, RgbaToG(c) as I64, RgbaToB(c) as I64)
+}
+
+/// Straight-alpha Porter-Duff `src` over `dst` blend for `RGBA8888` (`0xRRGGBBAA`).
+@NoGC
+pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32 {
+	let sa = RgbaToA(src) as I64
+	if sa <= 0 { return dst }
+	if sa >= 255 { return src }
+	let da = RgbaToA(dst) as I64
+	if da <= 0 { return src }
+	let sr = RgbaToR(src) as I64
+	let sg = RgbaToG(src) as I64
+	let sb = RgbaToB(src) as I64
+	let dr = RgbaToR(dst) as I64
+	let dg = RgbaToG(dst) as I64
+	let db = RgbaToB(dst) as I64
+	let invSa = 255 - sa
+	if da >= 255 {
+		let r = (sr * sa + dr * invSa + 127) / 255
+		let g = (sg * sa + dg * invSa + 127) / 255
+		let b = (sb * sa + db * invSa + 127) / 255
+		return Rgba(r, g, b, 255)
+	}
+	let outA255 = sa * 255 + da * invSa
+	if outA255 <= 0 { return 0u32 }
+	let half = outA255 >> 1
+	let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
+	let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
+	let b = (sb * sa * 255 + db * da * invSa + half) / outA255
+	let a = (outA255 + 127) / 255
+	Rgba(r, g, b, a)
+}
+
+/// Linearly interpolates between two `RGB565` colors with fixed-point factor `t256` (`0..=256`).
+@NoGC
+pub fun LerpRgb565(a: U16, b: U16, t256: I64) -> U16 {
+	let t = ClampI64(t256, 0, 256)
+	if t <= 0 { return a }
+	if t >= 256 { return b }
+	let inv = 256 - t
+	let ra = a as I64 >> 11 & 0x1f
+	let ga = a as I64 >> 5 & 0x3f
+	let ba = a as I64 & 0x1f
+	let rb = b as I64 >> 11 & 0x1f
+	let gb = b as I64 >> 5 & 0x3f
+	let bb = b as I64 & 0x1f
+	let r = ra * inv + rb * t + 128 >> 8
+	let g = ga * inv + gb * t + 128 >> 8
+	let bl = ba * inv + bb * t + 128 >> 8
+	(r << 11 | g << 5 | bl) as U16
+}
+
+/// Blends `src` over `dst` in `RGB565` space using 8-bit `alpha` (`0..=255`).
+@NoGC
+pub fun AlphaBlend565(dst: U16, src: U16, alpha: I64) -> U16 {
+	let a = ClampI64(alpha, 0, 255)
+	if a <= 0 { return dst }
+	if a >= 255 { return src }
+	let t256 = a + (a >> 7)
+	LerpRgb565(dst, src, t256)
+}
+
+// --- `@NoGC` Clipping Rectangle ---
+
+/// Axis-aligned integer clipping rectangle `[x, x + w) x [y, y + h)`.
+pub struct ClipRect {
+	pub x: I64 = 0
+	pub y: I64 = 0
+	pub w: I64 = 0
+	pub h: I64 = 0
+}
+
+def ClipRect {
+	@NoGC
+	pub fun New(x: I64, y: I64, w: I64, h: I64) -> ClipRect {
+		ClipRect{
+			x: x
+			y: y
+			w: if w > 0 { w } else { 0 }
+			h: if h > 0 { h } else { 0 }
+		}
+	}
+
+	@NoGC
+	pub fun IsEmpty(self) -> Bool {
+		self.w <= 0 || self.h <= 0
+	}
+
+	@NoGC
+	pub fun Right(self) -> I64 {
+		if self.w <= 0 {
+			self.x
+		} else {
+			self.x + self.w
+		}
+	}
+
+	@NoGC
+	pub fun Bottom(self) -> I64 {
+		if self.h <= 0 {
+			self.y
+		} else {
+			self.y + self.h
+		}
+	}
+
+	/// Returns `true` if pixel `(px, py)` lies inside `[x, x + w) x [y, y + h)`.
+
+	@NoGC
+	pub fun Contains(self, px: I64, py: I64) -> Bool {
+		if self.w <= 0 || self.h <= 0 { return false }
+		px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+	}
+
+	/// Returns `true` if non-empty `other` is completely contained inside `self`.
+
+	@NoGC
+	pub fun ContainsRect(self, other: ClipRect) -> Bool {
+		if other.IsEmpty() { return true }
+		if self.IsEmpty() { return false }
+		other.x >= self.x && other.y >= self.y && other.x + other.w <= self.x + self.w && other.y + other.h <= self.y + self.h
+	}
+
+	/// Returns the intersection of `self` and `other` (an empty `ClipRect` if disjoint).
+
+	@NoGC
+	pub fun Intersect(self, other: ClipRect) -> ClipRect {
+		if self.IsEmpty() || other.IsEmpty() {
+			return ClipRect{
+				x: 0
+				y: 0
+				w: 0
+				h: 0
+			}
+		}
+		let x0 = MaxI64(self.x, other.x)
+		let y0 = MaxI64(self.y, other.y)
+		let x1 = MinI64(self.x + self.w, other.x + other.w)
+		let y1 = MinI64(self.y + self.h, other.y + other.h)
+		if x1 <= x0 || y1 <= y0 {
+			return ClipRect{
+				x: x0
+				y: y0
+				w: 0
+				h: 0
+			}
+		}
+		ClipRect{
+			x: x0
+			y: y0
+			w: x1 - x0
+			h: y1 - y0
+		}
+	}
+}
+
+// --- `@NoGC` Mutable Contiguous Buffer View ---
+
+/// Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or pinned `List[T]`).
+pub struct MutSlice[T] {
+	ptr: *T
+	len: I64
+}
+
+def[T] MutSlice[T] {
+	/// Wraps `len` elements starting at `ptr` into a `MutSlice[T]`.
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *T, len: I64) -> MutSlice[T] {
+		MutSlice[T]{ ptr: ptr; len: if len > 0 { len } else { 0 } }
+	}
+
+	@NoGC
+	pub fun Empty() -> MutSlice[T] {
+		MutSlice[T]{ ptr: 0 as *T; len: 0 }
+	}
+
+	@NoGC
+	pub fun Len(self) -> I64 {
+		self.len
+	}
+
+	@NoGC
+	pub fun IsEmpty(self) -> Bool {
+		self.len <= 0
+	}
+
+	@NoGC
+	pub fun AsPtr(self) -> *T {
+		self.ptr
+	}
+
+	@NoGC
+	pub fun Get(self, idx: I64) -> ?T {
+		if idx < 0 || idx >= self.len { return Option[T].None }
+		let v = unsafe { self.ptr[idx] }
+		Option[T].Some(v)
+	}
+
+	@NoGC
+	pub fun Set(var self, idx: I64, val: T) -> Bool {
+		if idx < 0 || idx >= self.len { return false }
+		unsafe {
+			self.ptr[idx] = val
+		}
+		true
+	}
+
+	@NoGC
+	pub fun Fill(var self, val: T) {
+		var i = 0
+		for i < self.len {
+			unsafe {
+				self.ptr[i] = val
+			}
+			i += 1
+		}
+	}
+
+	/// Returns a clamped sub-slice view `[start, end)` sharing the same backing memory.
+
+	@NoGC
+	pub fun Sub(self, start: I64, end: I64) -> MutSlice[T] {
+		if self.len <= 0 { return MutSlice[T].Empty() }
+		let s = ClampI64(start, 0, self.len)
+		let e = ClampI64(end, s, self.len)
+		if e <= s { return MutSlice[T].Empty() }
+		MutSlice[T]{ ptr: unsafe { self.ptr + s }; len: e - s }
+	}
+}
+
+// --- `@NoGC` Built-in 5x7 Printable ASCII (`0x20..=0x7E`) Bitmap Font ---
+
+/// Returns a 56-bit row-packed 5x7 bitmap for printable ASCII `ch` (`0x20..=0x7E`; non-printable maps to `'?'`).
+/// Each row `0..7` (top to bottom) occupies 8 bits (`(6 - row) * 8`), with bits `4..0` representing columns `0..5` (MSB left).
+@NoGC
+pub fun Font5x7Glyph(ch: U8) -> U64 {
+	let c = if ch >= 0x20u8 && ch <= 0x7eu8 { ch } else { b'?' }
+	match c {
+		b' ' => 0x00_00_00_00_00_00_00u64
+		b'!' => 0x04_04_04_04_04_00_04u64
+		b'"' => 0x0a_0a_0a_00_00_00_00u64
+		b'#' => 0x0a_0a_1f_0a_1f_0a_0au64
+		b'$' => 0x04_0f_14_0e_05_1e_04u64
+		b'%' => 0x18_19_02_04_08_13_03u64
+		b'&' => 0x0c_12_14_08_15_12_0du64
+		b'\'' => 0x04_04_08_00_00_00_00u64
+		b'(' => 0x02_04_08_08_08_04_02u64
+		b')' => 0x08_04_02_02_02_04_08u64
+		b'*' => 0x00_04_15_0e_15_04_00u64
+		b'+' => 0x00_04_04_1f_04_04_00u64
+		b',' => 0x00_00_00_00_06_04_08u64
+		b'-' => 0x00_00_00_1f_00_00_00u64
+		b'.' => 0x00_00_00_00_00_06_06u64
+		b'/' => 0x01_02_02_04_08_08_10u64
+		b'0' => 0x0e_11_13_15_19_11_0eu64
+		b'1' => 0x04_0c_04_04_04_04_0eu64
+		b'2' => 0x0e_11_01_06_08_10_1fu64
+		b'3' => 0x1f_02_04_06_01_11_0eu64
+		b'4' => 0x02_06_0a_12_1f_02_02u64
+		b'5' => 0x1f_10_1e_01_01_11_0eu64
+		b'6' => 0x06_08_10_1e_11_11_0eu64
+		b'7' => 0x1f_01_02_04_08_08_08u64
+		b'8' => 0x0e_11_11_0e_11_11_0eu64
+		b'9' => 0x0e_11_11_0f_01_02_0cu64
+		b':' => 0x00_06_06_00_06_06_00u64
+		b';' => 0x00_06_06_00_06_04_08u64
+		b'<' => 0x02_04_08_10_08_04_02u64
+		b'=' => 0x00_00_1f_00_1f_00_00u64
+		b'>' => 0x08_04_02_01_02_04_08u64
+		b'?' => 0x0e_11_01_02_04_00_04u64
+		b'@' => 0x0e_11_17_15_17_10_0eu64
+		b'A' => 0x0e_11_11_1f_11_11_11u64
+		b'B' => 0x1e_11_11_1e_11_11_1eu64
+		b'C' => 0x0e_11_10_10_10_11_0eu64
+		b'D' => 0x1c_12_11_11_11_12_1cu64
+		b'E' => 0x1f_10_10_1e_10_10_1fu64
+		b'F' => 0x1f_10_10_1e_10_10_10u64
+		b'G' => 0x0e_11_10_17_11_11_0fu64
+		b'H' => 0x11_11_11_1f_11_11_11u64
+		b'I' => 0x0e_04_04_04_04_04_0eu64
+		b'J' => 0x07_02_02_02_02_12_0cu64
+		b'K' => 0x11_12_14_18_14_12_11u64
+		b'L' => 0x10_10_10_10_10_10_1fu64
+		b'M' => 0x11_1b_15_15_11_11_11u64
+		b'N' => 0x11_19_15_13_11_11_11u64
+		b'O' => 0x0e_11_11_11_11_11_0eu64
+		b'P' => 0x1e_11_11_1e_10_10_10u64
+		b'Q' => 0x0e_11_11_11_15_12_0du64
+		b'R' => 0x1e_11_11_1e_14_12_11u64
+		b'S' => 0x0f_10_10_0e_01_01_1eu64
+		b'T' => 0x1f_04_04_04_04_04_04u64
+		b'U' => 0x11_11_11_11_11_11_0eu64
+		b'V' => 0x11_11_11_11_11_0a_04u64
+		b'W' => 0x11_11_11_15_15_1b_11u64
+		b'X' => 0x11_11_0a_04_0a_11_11u64
+		b'Y' => 0x11_11_0a_04_04_04_04u64
+		b'Z' => 0x1f_01_02_04_08_10_1fu64
+		b'[' => 0x0e_08_08_08_08_08_0eu64
+		b'\\' => 0x10_08_08_04_02_02_01u64
+		b']' => 0x0e_02_02_02_02_02_0eu64
+		b'^' => 0x04_0a_11_00_00_00_00u64
+		b'_' => 0x00_00_00_00_00_00_1fu64
+		b'`' => 0x08_04_02_00_00_00_00u64
+		b'a' => 0x00_00_0e_01_0f_11_0fu64
+		b'b' => 0x10_10_1e_11_11_11_1eu64
+		b'c' => 0x00_00_0e_11_10_11_0eu64
+		b'd' => 0x01_01_0f_11_11_11_0fu64
+		b'e' => 0x00_00_0e_11_1f_10_0eu64
+		b'f' => 0x06_09_08_1c_08_08_08u64
+		b'g' => 0x00_00_0f_11_0f_01_0eu64
+		b'h' => 0x10_10_1e_11_11_11_11u64
+		b'i' => 0x04_00_0c_04_04_04_0eu64
+		b'j' => 0x02_00_06_02_02_12_0cu64
+		b'k' => 0x10_10_12_14_18_14_12u64
+		b'l' => 0x0c_04_04_04_04_04_0eu64
+		b'm' => 0x00_00_1a_15_15_11_11u64
+		b'n' => 0x00_00_1e_11_11_11_11u64
+		b'o' => 0x00_00_0e_11_11_11_0eu64
+		b'p' => 0x00_00_1e_11_1e_10_10u64
+		b'q' => 0x00_00_0f_11_0f_01_01u64
+		b'r' => 0x00_00_16_19_10_10_10u64
+		b's' => 0x00_00_0f_10_0e_01_1eu64
+		b't' => 0x08_08_1c_08_08_09_06u64
+		b'u' => 0x00_00_11_11_11_13_0du64
+		b'v' => 0x00_00_11_11_11_0a_04u64
+		b'w' => 0x00_00_11_11_15_15_0au64
+		b'x' => 0x00_00_11_0a_04_0a_11u64
+		b'y' => 0x00_00_11_11_0f_01_0eu64
+		b'z' => 0x00_00_1f_02_04_08_1fu64
+		b'{' => 0x02_04_04_08_04_04_02u64
+		b'|' => 0x04_04_04_04_04_04_04u64
+		b'}' => 0x08_04_04_02_04_04_08u64
+		b'~' => 0x00_00_08_15_02_00_00u64
+		_ => 0x0e_11_01_02_04_00_04u64
+	}
+}
+
+/// Returns `true` if glyph pixel `(col, row)` (`0 <= col < 5`, `0 <= row < 7`) is lit for ASCII `ch`.
+@NoGC
+pub fun Font5x7Pixel(ch: U8, col: I64, row: I64) -> Bool {
+	if col < 0 || col >= 5 || row < 0 || row >= 7 { return false }
+	let g = Font5x7Glyph(ch)
+	let shift = ((6 - row) * 8 + (4 - col)) as U64
+	g >> shift & 1u64 != 0u64
+}
+
+/// Measures the bounding pixel width of multi-line `text` at integer `scale` (`>= 1`).
+@NoGC
+pub fun TextWidth(text: String, scale: I64) -> I64 {
+	if scale <= 0 || text.Len() == 0 { return 0 }
+	let advX = FONT_5X7_ADVANCE_X * scale
+	var maxCols = 0
+	var cols = 0
+	var i = 0
+	for i < text.Len() {
+		let b = text.ByteAt(i)
+		if b == b'\n' {
+			if cols > maxCols {
+				maxCols = cols
+			}
+			cols = 0
+		} else if b == b'\r' {
+		} else if b == b'\t' {
+			// skip CR
+			cols += 4
+		} else {
+			cols += 1
+		}
+		i += 1
+	}
+	if cols > maxCols {
+		maxCols = cols
+	}
+	if maxCols == 0 {
+		0
+	} else {
+		maxCols * advX - scale
+	}
+}
+
+/// Measures the bounding pixel height of multi-line `text` at integer `scale` (`>= 1`).
+@NoGC
+pub fun TextHeight(text: String, scale: I64) -> I64 {
+	if scale <= 0 || text.Len() == 0 { return 0 }
+	var lines = 1
+	var i = 0
+	for i < text.Len() {
+		if text.ByteAt(i) == b'\n' {
+			lines += 1
+		}
+		i += 1
+	}
+	lines * FONT_5X7_ADVANCE_Y * scale - scale
+}
+
+// --- Internal Geometry & Buffer Validation Helpers (`@NoGC`) ---
+
+@NoGC
+fun ComputeValidHeight(bufLen: I64, width: I64, height: I64, stride: I64) -> I64 {
+	if bufLen <= 0 || width <= 0 || height <= 0 || stride < width || bufLen < width {
+		return 0
+	}
+	let maxRows = (bufLen - width) / stride + 1
+	MinI64(height, maxRows)
+}
+
+@NoGC
+fun ClampCornerRadius(w: I64, h: I64, r: I64) -> I64 {
+	if r <= 0 || w <= 2 || h <= 2 { return 0 }
+	let maxR = MinI64((w - 1) / 2, (h - 1) / 2)
+	MinI64(r, maxR)
+}
+
+@NoGC
+fun TrivialRejectLine(clip: ClipRect, x0: I64, y0: I64, x1: I64, y1: I64) -> Bool {
+	if clip.IsEmpty() { return true }
+	let right = clip.x + clip.w
+	let bottom = clip.y + clip.h
+	if x0 < clip.x && x1 < clip.x { return true }
+	if x0 >= right && x1 >= right { return true }
+	if y0 < clip.y && y1 < clip.y { return true }
+	if y0 >= bottom && y1 >= bottom { return true }
+	false
+}
+
+// --- `@NoGC` RGB565 Surface (`MutSlice[U16]`) ---
+
+/// Zero-GC 2D software surface over caller-owned `RGB565` (`MutSlice[U16]`) memory.
+pub struct Surface565 {
+	buf: MutSlice[U16]
+	width: I64
+	height: I64
+	stride: I64
+	clip: ClipRect
+}
+
+def Surface565 {
+	/// Creates an `RGB565` surface over `buf` with tight row stride (`stride == width`).
+	@NoGC
+	pub fun New(buf: MutSlice[U16], width: I64, height: I64) -> Surface565 {
+		Surface565.NewWithStride(buf, width, height, width)
+	}
+
+	/// Creates an `RGB565` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
+
+	@NoGC
+	pub fun NewWithStride(buf: MutSlice[U16], width: I64, height: I64, stride: I64) -> Surface565 {
+		let validH = ComputeValidHeight(buf.Len(), width, height, stride)
+		let validW = if validH > 0 { width } else { 0 }
+		let validS = if validH > 0 { stride } else { 0 }
+		Surface565{
+			buf: buf
+			width: validW
+			height: validH
+			stride: validS
+			clip: ClipRect.New(0, 0, validW, validH)
+		}
+	}
+
+	/// Creates an `RGB565` surface directly from raw pointer `ptr` and element count `len`.
+
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *U16, len: I64, width: I64, height: I64) -> Surface565 {
+		let slice = unsafe { MutSlice[U16].FromRaw(ptr, len) }
+		Surface565.New(slice, width, height)
+	}
+
+	@NoGC
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	@NoGC
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	@NoGC
+	pub fun Stride(self) -> I64 {
+		self.stride
+	}
+
+	@NoGC
+	pub fun Buffer(self) -> MutSlice[U16] {
+		self.buf
+	}
+
+	@NoGC
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	@NoGC
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	/// Sets the active clipping rectangle (automatically clamped to surface bounds).
+
+	@NoGC
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	/// Resets the clipping rectangle to the full surface bounds `(0, 0, width, height)`.
+
+	@NoGC
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	/// Returns a shallow view with its clip intersected with `rect`.
+
+	@NoGC
+	pub fun WithClip(self, rect: ClipRect) -> Surface565 {
+		Surface565{
+			buf: self.buf
+			width: self.width
+			height: self.height
+			stride: self.stride
+			clip: self.clip.Intersect(rect)
+		}
+	}
+
+	/// Fills the active clip region with `color`.
+
+	@NoGC
+	pub fun Clear(var self, color: U16) {
+		self.FillRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, color)
+	}
+
+	/// Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
+
+	@NoGC
+	pub fun ClearAll(var self, color: U16) {
+		if self.width <= 0 || self.height <= 0 { return }
+		let ptr = self.buf.AsPtr()
+		var y = 0
+		for y < self.height {
+			let base = y * self.stride
+			var x = 0
+			for x < self.width {
+				unsafe {
+					ptr[base + x] = color
+				}
+				x += 1
+			}
+			y += 1
+		}
+	}
+
+	/// Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
+
+	@NoGC
+	pub fun SetPixel(var self, x: I64, y: I64, color: U16) {
+		if !self.clip.Contains(x, y) { return }
+		let ptr = self.buf.AsPtr()
+		unsafe {
+			ptr[y * self.stride + x] = color
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `0u16` if `(x, y)` is outside surface bounds.
+
+	@NoGC
+	pub fun GetPixel(self, x: I64, y: I64) -> U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u16 }
+		let ptr = self.buf.AsPtr()
+		unsafe {
+			ptr[y * self.stride + x]
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
+
+	@NoGC
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U16].None
+		}
+		let ptr = self.buf.AsPtr()
+		let v = unsafe { ptr[y * self.stride + x] }
+		Option[U16].Some(v)
+	}
+
+	/// Draws a clipped horizontal span `[x, x + w)` at row `y`.
+
+	@NoGC
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U16) {
+		if w <= 0 || self.clip.IsEmpty() { return }
+		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		let x0 = MaxI64(x, self.clip.x)
+		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
+		if x0 >= x1 { return }
+		let ptr = self.buf.AsPtr()
+		let base = y * self.stride
+		var col = x0
+		for col < x1 {
+			unsafe {
+				ptr[base + col] = color
+			}
+			col += 1
+		}
+	}
+
+	/// Draws a clipped vertical span `[y, y + h)` at column `x`.
+
+	@NoGC
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U16) {
+		if h <= 0 || self.clip.IsEmpty() { return }
+		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		let y0 = MaxI64(y, self.clip.y)
+		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
+		if y0 >= y1 { return }
+		let ptr = self.buf.AsPtr()
+		var idx = y0 * self.stride + x
+		var row = y0
+		for row < y1 {
+			unsafe {
+				ptr[idx] = color
+			}
+			idx += self.stride
+			row += 1
+		}
+	}
+
+	/// Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)` inclusive.
+
+	@NoGC
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16) {
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if y0 == y1 {
+			let lx = MinI64(x0, x1)
+			self.HLine(lx, y0, AbsI64(x1 - x0) + 1, color)
+			return
+		}
+		if x0 == x1 {
+			let ty = MinI64(y0, y1)
+			self.VLine(x0, ty, AbsI64(y1 - y0) + 1, color)
+			return
+		}
+		var cx = x0
+		var cy = y0
+		let dx = AbsI64(x1 - x0)
+		let sx = if x0 < x1 { 1 } else { -1 }
+		let dy = -AbsI64(y1 - y0)
+		let sy = if y0 < y1 { 1 } else { -1 }
+		var err = dx + dy
+		for {
+			self.SetPixel(cx, cy, color)
+			if cx == x1 && cy == y1 { break }
+			let e2 = err * 2
+			if e2 >= dy {
+				err += dy
+				cx += sx
+			}
+			if e2 <= dx {
+				err += dx
+				cy += sy
+			}
+		}
+	}
+
+	/// Draws a 1px rectangle outline `[x, x + w) x [y, y + h)` without double-plotting corners.
+
+	@NoGC
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		if w == 1 {
+			self.VLine(x, y, h, color)
+			return
+		}
+		if h == 1 {
+			self.HLine(x, y, w, color)
+			return
+		}
+		self.HLine(x, y, w, color)
+		self.HLine(x, y + h - 1, w, color)
+		if h > 2 {
+			self.VLine(x, y + 1, h - 2, color)
+			self.VLine(x + w - 1, y + 1, h - 2, color)
+		}
+	}
+
+	/// Fills axis-aligned rectangle `[x, x + w) x [y, y + h)` clipped against `self.clip`.
+
+	@NoGC
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let ptr = self.buf.AsPtr()
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			let base = row * self.stride
+			var col = area.x
+			for col < x1 {
+				unsafe {
+					ptr[base + col] = color
+				}
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	/// Draws a 1px rounded rectangle outline with corner radius `r`.
+
+	@NoGC
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.DrawRect(x, y, w, h, color)
+			return
+		}
+		let straightW = w - 2 * rad
+		let straightH = h - 2 * rad
+		self.HLine(x + rad, y, straightW, color)
+		self.HLine(x + rad, y + h - 1, straightW, color)
+		self.VLine(x, y + rad, straightH, color)
+		self.VLine(x + w - 1, y + rad, straightH, color)
+
+		let xL = x + rad
+		let xR = x + w - 1 - rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		var ox = 1
+		var oy = rad
+		var d = 1 - rad
+		if d < 0 {
+			d += 3
+		} else {
+			d += 5 - 2 * rad
+			oy -= 1
+		}
+		for ox <= oy {
+			self.SetPixel(xL - ox, yT - oy, color)
+			self.SetPixel(xR + ox, yT - oy, color)
+			self.SetPixel(xL - ox, yB + oy, color)
+			self.SetPixel(xR + ox, yB + oy, color)
+			if ox != oy {
+				self.SetPixel(xL - oy, yT - ox, color)
+				self.SetPixel(xR + oy, yT - ox, color)
+				self.SetPixel(xL - oy, yB + ox, color)
+				self.SetPixel(xR + oy, yB + ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	/// Fills a rounded rectangle `[x, x + w) x [y, y + h)` with corner radius `r`.
+
+	@NoGC
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.FillRect(x, y, w, h, color)
+			return
+		}
+		let xL = x + rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		let innerW = w - 2 * rad
+		self.FillRect(x, y + rad, w, h - 2 * rad, color)
+
+		var ox = 0
+		var oy = rad
+		var d = 1 - rad
+		for ox <= oy {
+			if ox > 0 && ox < oy {
+				self.HLine(xL - oy, yT - ox, innerW + 2 * oy, color)
+				self.HLine(xL - oy, yB + ox, innerW + 2 * oy, color)
+			}
+			if ox > 0 && ox == oy {
+				self.HLine(xL - ox, yT - ox, innerW + 2 * ox, color)
+				self.HLine(xL - ox, yB + ox, innerW + 2 * ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				if oy > ox {
+					self.HLine(xL - ox, yT - oy, innerW + 2 * ox, color)
+					self.HLine(xL - ox, yB + oy, innerW + 2 * ox, color)
+				}
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	/// Draws a midpoint circle outline centered at `(cx, cy)` with radius `r`.
+
+	@NoGC
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x == 0 {
+				self.SetPixel(cx, cy + y, color)
+				self.SetPixel(cx, cy - y, color)
+				self.SetPixel(cx + y, cy, color)
+				self.SetPixel(cx - y, cy, color)
+			} else if x == y {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+			} else {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+				self.SetPixel(cx + y, cy + x, color)
+				self.SetPixel(cx - y, cy + x, color)
+				self.SetPixel(cx + y, cy - x, color)
+				self.SetPixel(cx - y, cy - x, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	/// Fills a midpoint circle centered at `(cx, cy)` with radius `r` using non-overlapping scanlines.
+
+	@NoGC
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		self.HLine(cx - r, cy, 2 * r + 1, color)
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x > 0 && x < y {
+				self.HLine(cx - y, cy + x, 2 * y + 1, color)
+				self.HLine(cx - y, cy - x, 2 * y + 1, color)
+			}
+			if x > 0 && x == y {
+				self.HLine(cx - x, cy + x, 2 * x + 1, color)
+				self.HLine(cx - x, cy - x, 2 * x + 1, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				if y > x {
+					self.HLine(cx - x, cy + y, 2 * x + 1, color)
+					self.HLine(cx - x, cy - y, 2 * x + 1, color)
+				}
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	/// Draws a 1px triangle outline connecting `(x0, y0)`, `(x1, y1)`, and `(x2, y2)`.
+
+	@NoGC
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		self.DrawLine(x0, y0, x1, y1, color)
+		self.DrawLine(x1, y1, x2, y2, color)
+		self.DrawLine(x2, y2, x0, y0, color)
+	}
+
+	/// Fills the triangle `(x0, y0)-(x1, y1)-(x2, y2)` using clipped integer half-space edge functions.
+
+	@NoGC
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		if self.clip.IsEmpty() { return }
+		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
+		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
+		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
+		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
+		if minX > maxX || minY > maxY { return }
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if area == 0 {
+			self.DrawLine(x0, y0, x1, y1, color)
+			self.DrawLine(x1, y1, x2, y2, color)
+			self.DrawLine(x2, y2, x0, y0, color)
+			return
+		}
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0 { x1 } else { x2 }
+		let by = if area > 0 { y1 } else { y2 }
+		let cx = if area > 0 { x2 } else { x1 }
+		let cy = if area > 0 { y2 } else { y1 }
+
+		let dx01 = bx - ax
+		let dy01 = by - ay
+		let dx12 = cx - bx
+		let dy12 = cy - by
+		let dx20 = ax - cx
+		let dy20 = ay - cy
+
+		let ptr = self.buf.AsPtr()
+		var py = minY
+		for py <= maxY {
+			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
+			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
+			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
+					unsafe {
+						ptr[rowBase + px] = color
+					}
+				}
+				e01 -= dy01
+				e12 -= dy12
+				e20 -= dy20
+				px += 1
+			}
+			py += 1
+		}
+	}
+
+	/// Copies `src` onto `self` with top-left at `(dstX, dstY)` (clipping both source and destination, overlap-safe).
+
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: Surface565) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	/// Copies sub-rectangle `srcRect` from `src` onto `self` at `(dstX, dstY)`.
+
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: Surface565, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+			let sBase = (sY0 + ry) * src.stride + sX0
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				unsafe {
+					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Copies `src` onto `self` at `(dstX, dstY)`, skipping pixels equal to `transparentKey`.
+
+	@NoGC
+	pub fun BlitKeyed(var self, dstX: I64, dstY: I64, src: Surface565, transparentKey: U16) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, src.width, src.height))
+		if dstArea.IsEmpty() { return }
+		let sX0 = dstArea.x - dstX
+		let sY0 = dstArea.y - dstY
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		var r = 0
+		for r < dstArea.h {
+			let dBase = (dstArea.y + r) * self.stride + dstArea.x
+			let sBase = (sY0 + r) * src.stride + sX0
+			var c = 0
+			for c < dstArea.w {
+				let px = unsafe { srcPtr[sBase + c] }
+				if px != transparentKey {
+					unsafe {
+						dstPtr[dBase + c] = px
+					}
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
+
+	@NoGC
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U16, scale: I64) {
+		if scale <= 0 || self.clip.IsEmpty() { return }
+		let gw = FONT_5X7_WIDTH * scale
+		let gh = FONT_5X7_HEIGHT * scale
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
+		let g = Font5x7Glyph(ch)
+		if g == 0u64 { return }
+		var row = 0
+		for row < 7 {
+			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			if rowBits != 0u64 {
+				var col = 0
+				for col < 5 {
+					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+						if scale == 1 {
+							self.SetPixel(x + col, y + row, color)
+						} else {
+							self.FillRect(x + col * scale, y + row * scale, scale, scale, color)
+						}
+					}
+					col += 1
+				}
+			}
+			row += 1
+		}
+	}
+
+	/// Renders multi-line ASCII `text` at `(x, y)` with integer `scale` (`1`, `2`, ...) and `\n` line breaks.
+
+	@NoGC
+	pub fun DrawText(var self, x: I64, y: I64, text: String, color: U16, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, color, scale)
+	}
+
+	/// Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
+
+	@NoGC
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U16, scale: I64) {
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		let advX = FONT_5X7_ADVANCE_X * scale
+		let advY = FONT_5X7_ADVANCE_Y * scale
+		let glyphW = FONT_5X7_WIDTH * scale
+		var cx = x
+		var cy = y
+		var i = 0
+		for i < text.Len() {
+			let b = text.ByteAt(i)
+			if b == b'\n' {
+				cx = x
+				cy += advY
+			} else if b == b'\r' {
+			} else if b == b'\t' {
+				// ignore CR
+				cx += advX * 4
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+			} else {
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+				self.DrawChar(cx, cy, b, color, scale)
+				cx += advX
+			}
+			i += 1
+		}
+	}
+}
+
+// --- `@NoGC` RGBA8888 Surface (`MutSlice[U32]`) ---
+
+/// Zero-GC 2D software surface over caller-owned `RGBA8888` (`0xRRGGBBAA`, `MutSlice[U32]`) memory.
+pub struct SurfaceRgba {
+	buf: MutSlice[U32]
+	width: I64
+	height: I64
+	stride: I64
+	clip: ClipRect
+}
+
+def SurfaceRgba {
+	/// Creates an `RGBA8888` surface over `buf` with tight row stride (`stride == width`).
+	@NoGC
+	pub fun New(buf: MutSlice[U32], width: I64, height: I64) -> SurfaceRgba {
+		SurfaceRgba.NewWithStride(buf, width, height, width)
+	}
+
+	/// Creates an `RGBA8888` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
+
+	@NoGC
+	pub fun NewWithStride(buf: MutSlice[U32], width: I64, height: I64, stride: I64) -> SurfaceRgba {
+		let validH = ComputeValidHeight(buf.Len(), width, height, stride)
+		let validW = if validH > 0 { width } else { 0 }
+		let validS = if validH > 0 { stride } else { 0 }
+		SurfaceRgba{
+			buf: buf
+			width: validW
+			height: validH
+			stride: validS
+			clip: ClipRect.New(0, 0, validW, validH)
+		}
+	}
+
+	/// Creates an `RGBA8888` surface directly from raw pointer `ptr` and element count `len`.
+
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *U32, len: I64, width: I64, height: I64) -> SurfaceRgba {
+		let slice = unsafe { MutSlice[U32].FromRaw(ptr, len) }
+		SurfaceRgba.New(slice, width, height)
+	}
+
+	@NoGC
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	@NoGC
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	@NoGC
+	pub fun Stride(self) -> I64 {
+		self.stride
+	}
+
+	@NoGC
+	pub fun Buffer(self) -> MutSlice[U32] {
+		self.buf
+	}
+
+	@NoGC
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	@NoGC
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	@NoGC
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	@NoGC
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	@NoGC
+	pub fun WithClip(self, rect: ClipRect) -> SurfaceRgba {
+		SurfaceRgba{
+			buf: self.buf
+			width: self.width
+			height: self.height
+			stride: self.stride
+			clip: self.clip.Intersect(rect)
+		}
+	}
+
+	/// Fills the active clip region with `color` (exact overwrite).
+
+	@NoGC
+	pub fun Clear(var self, color: U32) {
+		self.FillRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, color)
+	}
+
+	/// Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
+
+	@NoGC
+	pub fun ClearAll(var self, color: U32) {
+		if self.width <= 0 || self.height <= 0 { return }
+		let ptr = self.buf.AsPtr()
+		var y = 0
+		for y < self.height {
+			let base = y * self.stride
+			var x = 0
+			for x < self.width {
+				unsafe {
+					ptr[base + x] = color
+				}
+				x += 1
+			}
+			y += 1
+		}
+	}
+
+	/// Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
+
+	@NoGC
+	pub fun SetPixel(var self, x: I64, y: I64, color: U32) {
+		if !self.clip.Contains(x, y) { return }
+		let ptr = self.buf.AsPtr()
+		unsafe {
+			ptr[y * self.stride + x] = color
+		}
+	}
+
+	/// Alpha-blends `src` over the destination pixel at `(x, y)` using `AlphaBlendRgba`.
+
+	@NoGC
+	pub fun BlendPixel(var self, x: I64, y: I64, src: U32) {
+		if !self.clip.Contains(x, y) { return }
+		let ptr = self.buf.AsPtr()
+		let idx = y * self.stride + x
+		let dst = unsafe { ptr[idx] }
+		unsafe {
+			ptr[idx] = AlphaBlendRgba(dst, src)
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `0u32` if `(x, y)` is outside surface bounds.
+
+	@NoGC
+	pub fun GetPixel(self, x: I64, y: I64) -> U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u32 }
+		let ptr = self.buf.AsPtr()
+		unsafe {
+			ptr[y * self.stride + x]
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
+
+	@NoGC
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U32].None
+		}
+		let ptr = self.buf.AsPtr()
+		let v = unsafe { ptr[y * self.stride + x] }
+		Option[U32].Some(v)
+	}
+
+	@NoGC
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U32) {
+		if w <= 0 || self.clip.IsEmpty() { return }
+		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		let x0 = MaxI64(x, self.clip.x)
+		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
+		if x0 >= x1 { return }
+		let ptr = self.buf.AsPtr()
+		let base = y * self.stride
+		var col = x0
+		for col < x1 {
+			unsafe {
+				ptr[base + col] = color
+			}
+			col += 1
+		}
+	}
+
+	@NoGC
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U32) {
+		if h <= 0 || self.clip.IsEmpty() { return }
+		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		let y0 = MaxI64(y, self.clip.y)
+		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
+		if y0 >= y1 { return }
+		let ptr = self.buf.AsPtr()
+		var idx = y0 * self.stride + x
+		var row = y0
+		for row < y1 {
+			unsafe {
+				ptr[idx] = color
+			}
+			idx += self.stride
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32) {
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if y0 == y1 {
+			let lx = MinI64(x0, x1)
+			self.HLine(lx, y0, AbsI64(x1 - x0) + 1, color)
+			return
+		}
+		if x0 == x1 {
+			let ty = MinI64(y0, y1)
+			self.VLine(x0, ty, AbsI64(y1 - y0) + 1, color)
+			return
+		}
+		var cx = x0
+		var cy = y0
+		let dx = AbsI64(x1 - x0)
+		let sx = if x0 < x1 { 1 } else { -1 }
+		let dy = -AbsI64(y1 - y0)
+		let sy = if y0 < y1 { 1 } else { -1 }
+		var err = dx + dy
+		for {
+			self.SetPixel(cx, cy, color)
+			if cx == x1 && cy == y1 { break }
+			let e2 = err * 2
+			if e2 >= dy {
+				err += dy
+				cx += sx
+			}
+			if e2 <= dx {
+				err += dx
+				cy += sy
+			}
+		}
+	}
+
+	@NoGC
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		if w <= 0 || h <= 0 { return }
+		if w == 1 {
+			self.VLine(x, y, h, color)
+			return
+		}
+		if h == 1 {
+			self.HLine(x, y, w, color)
+			return
+		}
+		self.HLine(x, y, w, color)
+		self.HLine(x, y + h - 1, w, color)
+		if h > 2 {
+			self.VLine(x, y + 1, h - 2, color)
+			self.VLine(x + w - 1, y + 1, h - 2, color)
+		}
+	}
+
+	@NoGC
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let ptr = self.buf.AsPtr()
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			let base = row * self.stride
+			var col = area.x
+			for col < x1 {
+				unsafe {
+					ptr[base + col] = color
+				}
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	/// Alpha-blends a filled rectangle `[x, x + w) x [y, y + h)` using `AlphaBlendRgba`.
+
+	@NoGC
+	pub fun BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let sa = RgbaToA(src)
+		if sa == 0u8 { return }
+		if sa == 255u8 {
+			self.FillRect(x, y, w, h, src)
+			return
+		}
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let ptr = self.buf.AsPtr()
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			let base = row * self.stride
+			var col = area.x
+			for col < x1 {
+				let idx = base + col
+				let dst = unsafe { ptr[idx] }
+				unsafe {
+					ptr[idx] = AlphaBlendRgba(dst, src)
+				}
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.DrawRect(x, y, w, h, color)
+			return
+		}
+		let straightW = w - 2 * rad
+		let straightH = h - 2 * rad
+		self.HLine(x + rad, y, straightW, color)
+		self.HLine(x + rad, y + h - 1, straightW, color)
+		self.VLine(x, y + rad, straightH, color)
+		self.VLine(x + w - 1, y + rad, straightH, color)
+
+		let xL = x + rad
+		let xR = x + w - 1 - rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		var ox = 1
+		var oy = rad
+		var d = 1 - rad
+		if d < 0 {
+			d += 3
+		} else {
+			d += 5 - 2 * rad
+			oy -= 1
+		}
+		for ox <= oy {
+			self.SetPixel(xL - ox, yT - oy, color)
+			self.SetPixel(xR + ox, yT - oy, color)
+			self.SetPixel(xL - ox, yB + oy, color)
+			self.SetPixel(xR + ox, yB + oy, color)
+			if ox != oy {
+				self.SetPixel(xL - oy, yT - ox, color)
+				self.SetPixel(xR + oy, yT - ox, color)
+				self.SetPixel(xL - oy, yB + ox, color)
+				self.SetPixel(xR + oy, yB + ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	@NoGC
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.FillRect(x, y, w, h, color)
+			return
+		}
+		let xL = x + rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		let innerW = w - 2 * rad
+		self.FillRect(x, y + rad, w, h - 2 * rad, color)
+
+		var ox = 0
+		var oy = rad
+		var d = 1 - rad
+		for ox <= oy {
+			if ox > 0 && ox < oy {
+				self.HLine(xL - oy, yT - ox, innerW + 2 * oy, color)
+				self.HLine(xL - oy, yB + ox, innerW + 2 * oy, color)
+			}
+			if ox > 0 && ox == oy {
+				self.HLine(xL - ox, yT - ox, innerW + 2 * ox, color)
+				self.HLine(xL - ox, yB + ox, innerW + 2 * ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				if oy > ox {
+					self.HLine(xL - ox, yT - oy, innerW + 2 * ox, color)
+					self.HLine(xL - ox, yB + oy, innerW + 2 * ox, color)
+				}
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x == 0 {
+				self.SetPixel(cx, cy + y, color)
+				self.SetPixel(cx, cy - y, color)
+				self.SetPixel(cx + y, cy, color)
+				self.SetPixel(cx - y, cy, color)
+			} else if x == y {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+			} else {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+				self.SetPixel(cx + y, cy + x, color)
+				self.SetPixel(cx - y, cy + x, color)
+				self.SetPixel(cx + y, cy - x, color)
+				self.SetPixel(cx - y, cy - x, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	@NoGC
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		self.HLine(cx - r, cy, 2 * r + 1, color)
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x > 0 && x < y {
+				self.HLine(cx - y, cy + x, 2 * y + 1, color)
+				self.HLine(cx - y, cy - x, 2 * y + 1, color)
+			}
+			if x > 0 && x == y {
+				self.HLine(cx - x, cy + x, 2 * x + 1, color)
+				self.HLine(cx - x, cy - x, 2 * x + 1, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				if y > x {
+					self.HLine(cx - x, cy + y, 2 * x + 1, color)
+					self.HLine(cx - x, cy - y, 2 * x + 1, color)
+				}
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		self.DrawLine(x0, y0, x1, y1, color)
+		self.DrawLine(x1, y1, x2, y2, color)
+		self.DrawLine(x2, y2, x0, y0, color)
+	}
+
+	@NoGC
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
+		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
+		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
+		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
+		if minX > maxX || minY > maxY { return }
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if area == 0 {
+			self.DrawLine(x0, y0, x1, y1, color)
+			self.DrawLine(x1, y1, x2, y2, color)
+			self.DrawLine(x2, y2, x0, y0, color)
+			return
+		}
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0 { x1 } else { x2 }
+		let by = if area > 0 { y1 } else { y2 }
+		let cx = if area > 0 { x2 } else { x1 }
+		let cy = if area > 0 { y2 } else { y1 }
+
+		let dx01 = bx - ax
+		let dy01 = by - ay
+		let dx12 = cx - bx
+		let dy12 = cy - by
+		let dx20 = ax - cx
+		let dy20 = ay - cy
+
+		let ptr = self.buf.AsPtr()
+		var py = minY
+		for py <= maxY {
+			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
+			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
+			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
+					unsafe {
+						ptr[rowBase + px] = color
+					}
+				}
+				e01 -= dy01
+				e12 -= dy12
+				e20 -= dy20
+				px += 1
+			}
+			py += 1
+		}
+	}
+
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: SurfaceRgba) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceRgba, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+			let sBase = (sY0 + ry) * src.stride + sX0
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				unsafe {
+					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Alpha-blends `src` onto `self` at `(dstX, dstY)` using `AlphaBlendRgba`.
+
+	@NoGC
+	pub fun BlitAlpha(var self, dstX: I64, dstY: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, src.width, src.height))
+		if dstArea.IsEmpty() { return }
+		let sX0 = dstArea.x - dstX
+		let sY0 = dstArea.y - dstY
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		var r = 0
+		for r < dstArea.h {
+			let dBase = (dstArea.y + r) * self.stride + dstArea.x
+			let sBase = (sY0 + r) * src.stride + sX0
+			var c = 0
+			for c < dstArea.w {
+				let sp = unsafe { srcPtr[sBase + c] }
+				let dp = unsafe { dstPtr[dBase + c] }
+				unsafe {
+					dstPtr[dBase + c] = AlphaBlendRgba(dp, sp)
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64) {
+		if scale <= 0 || self.clip.IsEmpty() { return }
+		let gw = FONT_5X7_WIDTH * scale
+		let gh = FONT_5X7_HEIGHT * scale
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
+		let g = Font5x7Glyph(ch)
+		if g == 0u64 { return }
+		var row = 0
+		for row < 7 {
+			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			if rowBits != 0u64 {
+				var col = 0
+				for col < 5 {
+					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+						if scale == 1 {
+							self.SetPixel(x + col, y + row, color)
+						} else {
+							self.FillRect(x + col * scale, y + row * scale, scale, scale, color)
+						}
+					}
+					col += 1
+				}
+			}
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, color, scale)
+	}
+
+	@NoGC
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64) {
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		let advX = FONT_5X7_ADVANCE_X * scale
+		let advY = FONT_5X7_ADVANCE_Y * scale
+		let glyphW = FONT_5X7_WIDTH * scale
+		var cx = x
+		var cy = y
+		var i = 0
+		for i < text.Len() {
+			let b = text.ByteAt(i)
+			if b == b'\n' {
+				cx = x
+				cy += advY
+			} else if b == b'\r' {
+			} else if b == b'\t' {
+				// ignore CR
+				cx += advX * 4
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+			} else {
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+				self.DrawChar(cx, cy, b, color, scale)
+				cx += advX
+			}
+			i += 1
+		}
+	}
+}
+
+// --- `@NoGC` 1-Bit Monochrome Surface (`MutSlice[U8]`, SSD1306 Page & Row-Major) ---
+
+/// Memory packing layout for 1-bit monochrome OLED / e-Paper framebuffers.
+pub enum MonoLayout {
+	/// SSD1306 / SH1106 vertical 8-pixel page layout: `byte = (y >> 3) * width + x`, bit `y & 7` (LSB top).
+	Ssd1306Page
+	/// Row-major horizontal MSB-first packed layout (e-Paper / PBM): `byte = y * ((width + 7) >> 3) + (x >> 3)`, bit `7 - (x & 7)`.
+	RowMajor
+}
+
+/// Returns the minimum byte buffer length required for a `width x height` 1-bit surface with `layout`.
+@NoGC
+pub fun MonoBufferLen(width: I64, height: I64, layout: MonoLayout) -> I64 {
+	if width <= 0 || height <= 0 { return 0 }
+	match layout {
+		.Ssd1306Page => (height + 7 >> 3) * width
+		.RowMajor => (width + 7 >> 3) * height
+	}
+}
+
+@NoGC
+fun ComputeMonoValidHeight(bufLen: I64, width: I64, height: I64, layout: MonoLayout) -> I64 {
+	if bufLen <= 0 || width <= 0 || height <= 0 { return 0 }
+	match layout {
+		.Ssd1306Page => {
+			if bufLen < width {
+				0
+			} else {
+				let maxPages = bufLen / width
+				MinI64(height, maxPages * 8)
+			}
+		}
+		.RowMajor => {
+			let rowBytes = width + 7 >> 3
+			if rowBytes <= 0 || bufLen < rowBytes {
+				0
+			} else {
+				MinI64(height, bufLen / rowBytes)
+			}
+		}
+	}
+}
+
+/// Zero-GC 1-bit monochrome framebuffer view (`MutSlice[U8]`) for SSD1306 OLED and e-Paper displays.
+pub struct SurfaceMono {
+	buf: MutSlice[U8]
+	width: I64
+	height: I64
+	layout: MonoLayout
+	clip: ClipRect
+}
+
+def SurfaceMono {
+	/// Creates a 1-bit monochrome surface using SSD1306 vertical page layout (`MonoLayout.Ssd1306Page`).
+	@NoGC
+	pub fun New(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono {
+		SurfaceMono.NewWithLayout(buf, width, height, .Ssd1306Page)
+	}
+
+	/// Creates a 1-bit monochrome surface using row-major MSB-first layout (`MonoLayout.RowMajor`).
+
+	@NoGC
+	pub fun NewRowMajor(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono {
+		SurfaceMono.NewWithLayout(buf, width, height, .RowMajor)
+	}
+
+	/// Creates a 1-bit monochrome surface with explicit `MonoLayout`.
+
+	@NoGC
+	pub fun NewWithLayout(buf: MutSlice[U8], width: I64, height: I64, layout: MonoLayout) -> SurfaceMono {
+		let validH = ComputeMonoValidHeight(buf.Len(), width, height, layout)
+		let validW = if validH > 0 { width } else { 0 }
+		SurfaceMono{
+			buf: buf
+			width: validW
+			height: validH
+			layout: layout
+			clip: ClipRect.New(0, 0, validW, validH)
+		}
+	}
+
+	/// Creates a 1-bit monochrome surface directly from raw pointer `ptr` and byte count `len`.
+
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *U8, len: I64, width: I64, height: I64, layout: MonoLayout) -> SurfaceMono {
+		let slice = unsafe { MutSlice[U8].FromRaw(ptr, len) }
+		SurfaceMono.NewWithLayout(slice, width, height, layout)
+	}
+
+	@NoGC
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	@NoGC
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	@NoGC
+	pub fun Layout(self) -> MonoLayout {
+		self.layout
+	}
+
+	@NoGC
+	pub fun Buffer(self) -> MutSlice[U8] {
+		self.buf
+	}
+
+	@NoGC
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	@NoGC
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	@NoGC
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	@NoGC
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	@NoGC
+	pub fun WithClip(self, rect: ClipRect) -> SurfaceMono {
+		SurfaceMono{
+			buf: self.buf
+			width: self.width
+			height: self.height
+			layout: self.layout
+			clip: self.clip.Intersect(rect)
+		}
+	}
+
+	@NoGC
+	fun WritePixelUnchecked(var self, x: I64, y: I64, on: Bool) {
+		let ptr = self.buf.AsPtr()
+		match self.layout {
+			.Ssd1306Page => {
+				let idx = (y >> 3) * self.width + x
+				let mask = (1 << (y & 7)) as U8
+				let cur = unsafe { ptr[idx] }
+				let next = if on { cur | mask } else { cur & ~mask }
+				unsafe {
+					ptr[idx] = next
+				}
+			}
+			.RowMajor => {
+				let rowBytes = self.width + 7 >> 3
+				let idx = y * rowBytes + (x >> 3)
+				let mask = (0x80 >> (x & 7)) as U8
+				let cur = unsafe { ptr[idx] }
+				let next = if on { cur | mask } else { cur & ~mask }
+				unsafe {
+					ptr[idx] = next
+				}
+			}
+		}
+	}
+
+	/// Fills the active clip region with `on` (`true` = 1, `false` = 0).
+
+	@NoGC
+	pub fun Clear(var self, on: Bool) {
+		self.FillRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, on)
+	}
+
+	/// Fills the entire valid surface `(0, 0, width, height)` with `on`, ignoring active sub-clip.
+
+	@NoGC
+	pub fun ClearAll(var self, on: Bool) {
+		if self.width <= 0 || self.height <= 0 { return }
+		var y = 0
+		for y < self.height {
+			var x = 0
+			for x < self.width {
+				self.WritePixelUnchecked(x, y, on)
+				x += 1
+			}
+			y += 1
+		}
+	}
+
+	/// Sets or clears pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
+
+	@NoGC
+	pub fun SetPixel(var self, x: I64, y: I64, on: Bool) {
+		if !self.clip.Contains(x, y) { return }
+		self.WritePixelUnchecked(x, y, on)
+	}
+
+	/// Toggles pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
+
+	@NoGC
+	pub fun InvertPixel(var self, x: I64, y: I64) {
+		if !self.clip.Contains(x, y) { return }
+		let cur = self.GetPixel(x, y)
+		self.WritePixelUnchecked(x, y, !cur)
+	}
+
+	/// Reads pixel `(x, y)`, returning `false` if outside surface bounds.
+
+	@NoGC
+	pub fun GetPixel(self, x: I64, y: I64) -> Bool {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return false }
+		let ptr = self.buf.AsPtr()
+		match self.layout {
+			.Ssd1306Page => {
+				let idx = (y >> 3) * self.width + x
+				let mask = (1 << (y & 7)) as U8
+				let b = unsafe { ptr[idx] }
+				b & mask != 0u8
+			}
+			.RowMajor => {
+				let rowBytes = self.width + 7 >> 3
+				let idx = y * rowBytes + (x >> 3)
+				let mask = (0x80 >> (x & 7)) as U8
+				let b = unsafe { ptr[idx] }
+				b & mask != 0u8
+			}
+		}
+	}
+
+	/// Reads pixel `(x, y)`, returning `Option.None` if out of surface bounds.
+
+	@NoGC
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?Bool {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[Bool].None
+		}
+		Option[Bool].Some(self.GetPixel(x, y))
+	}
+
+	@NoGC
+	pub fun HLine(var self, x: I64, y: I64, w: I64, on: Bool) {
+		if w <= 0 || self.clip.IsEmpty() { return }
+		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		let x0 = MaxI64(x, self.clip.x)
+		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
+		var col = x0
+		for col < x1 {
+			self.WritePixelUnchecked(col, y, on)
+			col += 1
+		}
+	}
+
+	@NoGC
+	pub fun VLine(var self, x: I64, y: I64, h: I64, on: Bool) {
+		if h <= 0 || self.clip.IsEmpty() { return }
+		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		let y0 = MaxI64(y, self.clip.y)
+		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
+		var row = y0
+		for row < y1 {
+			self.WritePixelUnchecked(x, row, on)
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, on: Bool) {
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if y0 == y1 {
+			let lx = MinI64(x0, x1)
+			self.HLine(lx, y0, AbsI64(x1 - x0) + 1, on)
+			return
+		}
+		if x0 == x1 {
+			let ty = MinI64(y0, y1)
+			self.VLine(x0, ty, AbsI64(y1 - y0) + 1, on)
+			return
+		}
+		var cx = x0
+		var cy = y0
+		let dx = AbsI64(x1 - x0)
+		let sx = if x0 < x1 { 1 } else { -1 }
+		let dy = -AbsI64(y1 - y0)
+		let sy = if y0 < y1 { 1 } else { -1 }
+		var err = dx + dy
+		for {
+			self.SetPixel(cx, cy, on)
+			if cx == x1 && cy == y1 { break }
+			let e2 = err * 2
+			if e2 >= dy {
+				err += dy
+				cx += sx
+			}
+			if e2 <= dx {
+				err += dx
+				cy += sy
+			}
+		}
+	}
+
+	@NoGC
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool) {
+		if w <= 0 || h <= 0 { return }
+		if w == 1 {
+			self.VLine(x, y, h, on)
+			return
+		}
+		if h == 1 {
+			self.HLine(x, y, w, on)
+			return
+		}
+		self.HLine(x, y, w, on)
+		self.HLine(x, y + h - 1, w, on)
+		if h > 2 {
+			self.VLine(x, y + 1, h - 2, on)
+			self.VLine(x + w - 1, y + 1, h - 2, on)
+		}
+	}
+
+	@NoGC
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			var col = area.x
+			for col < x1 {
+				self.WritePixelUnchecked(col, row, on)
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	/// Toggles all pixels inside `[x, x + w) x [y, y + h)` clipped to `self.clip`.
+
+	@NoGC
+	pub fun InvertRect(var self, x: I64, y: I64, w: I64, h: I64) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			var col = area.x
+			for col < x1 {
+				let cur = self.GetPixel(col, row)
+				self.WritePixelUnchecked(col, row, !cur)
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.DrawRect(x, y, w, h, on)
+			return
+		}
+		let straightW = w - 2 * rad
+		let straightH = h - 2 * rad
+		self.HLine(x + rad, y, straightW, on)
+		self.HLine(x + rad, y + h - 1, straightW, on)
+		self.VLine(x, y + rad, straightH, on)
+		self.VLine(x + w - 1, y + rad, straightH, on)
+
+		let xL = x + rad
+		let xR = x + w - 1 - rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		var ox = 1
+		var oy = rad
+		var d = 1 - rad
+		if d < 0 {
+			d += 3
+		} else {
+			d += 5 - 2 * rad
+			oy -= 1
+		}
+		for ox <= oy {
+			self.SetPixel(xL - ox, yT - oy, on)
+			self.SetPixel(xR + ox, yT - oy, on)
+			self.SetPixel(xL - ox, yB + oy, on)
+			self.SetPixel(xR + ox, yB + oy, on)
+			if ox != oy {
+				self.SetPixel(xL - oy, yT - ox, on)
+				self.SetPixel(xR + oy, yT - ox, on)
+				self.SetPixel(xL - oy, yB + ox, on)
+				self.SetPixel(xR + oy, yB + ox, on)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	@NoGC
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.FillRect(x, y, w, h, on)
+			return
+		}
+		let xL = x + rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		let innerW = w - 2 * rad
+		self.FillRect(x, y + rad, w, h - 2 * rad, on)
+
+		var ox = 0
+		var oy = rad
+		var d = 1 - rad
+		for ox <= oy {
+			if ox > 0 && ox < oy {
+				self.HLine(xL - oy, yT - ox, innerW + 2 * oy, on)
+				self.HLine(xL - oy, yB + ox, innerW + 2 * oy, on)
+			}
+			if ox > 0 && ox == oy {
+				self.HLine(xL - ox, yT - ox, innerW + 2 * ox, on)
+				self.HLine(xL - ox, yB + ox, innerW + 2 * ox, on)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				if oy > ox {
+					self.HLine(xL - ox, yT - oy, innerW + 2 * ox, on)
+					self.HLine(xL - ox, yB + oy, innerW + 2 * ox, on)
+				}
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, on: Bool) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, on)
+			return
+		}
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x == 0 {
+				self.SetPixel(cx, cy + y, on)
+				self.SetPixel(cx, cy - y, on)
+				self.SetPixel(cx + y, cy, on)
+				self.SetPixel(cx - y, cy, on)
+			} else if x == y {
+				self.SetPixel(cx + x, cy + y, on)
+				self.SetPixel(cx - x, cy + y, on)
+				self.SetPixel(cx + x, cy - y, on)
+				self.SetPixel(cx - x, cy - y, on)
+			} else {
+				self.SetPixel(cx + x, cy + y, on)
+				self.SetPixel(cx - x, cy + y, on)
+				self.SetPixel(cx + x, cy - y, on)
+				self.SetPixel(cx - x, cy - y, on)
+				self.SetPixel(cx + y, cy + x, on)
+				self.SetPixel(cx - y, cy + x, on)
+				self.SetPixel(cx + y, cy - x, on)
+				self.SetPixel(cx - y, cy - x, on)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	@NoGC
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, on: Bool) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, on)
+			return
+		}
+		self.HLine(cx - r, cy, 2 * r + 1, on)
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x > 0 && x < y {
+				self.HLine(cx - y, cy + x, 2 * y + 1, on)
+				self.HLine(cx - y, cy - x, 2 * y + 1, on)
+			}
+			if x > 0 && x == y {
+				self.HLine(cx - x, cy + x, 2 * x + 1, on)
+				self.HLine(cx - x, cy - x, 2 * x + 1, on)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				if y > x {
+					self.HLine(cx - x, cy + y, 2 * x + 1, on)
+					self.HLine(cx - x, cy - y, 2 * x + 1, on)
+				}
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
+		self.DrawLine(x0, y0, x1, y1, on)
+		self.DrawLine(x1, y1, x2, y2, on)
+		self.DrawLine(x2, y2, x0, y0, on)
+	}
+
+	@NoGC
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
+		if self.clip.IsEmpty() { return }
+		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
+		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
+		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
+		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
+		if minX > maxX || minY > maxY { return }
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if area == 0 {
+			self.DrawLine(x0, y0, x1, y1, on)
+			self.DrawLine(x1, y1, x2, y2, on)
+			self.DrawLine(x2, y2, x0, y0, on)
+			return
+		}
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0 { x1 } else { x2 }
+		let by = if area > 0 { y1 } else { y2 }
+		let cx = if area > 0 { x2 } else { x1 }
+		let cy = if area > 0 { y2 } else { y1 }
+
+		let dx01 = bx - ax
+		let dy01 = by - ay
+		let dx12 = cx - bx
+		let dy12 = cy - by
+		let dx20 = ax - cx
+		let dy20 = ay - cy
+
+		var py = minY
+		for py <= maxY {
+			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
+			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
+			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
+			var px = minX
+			for px <= maxX {
+				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
+					self.WritePixelUnchecked(px, py, on)
+				}
+				e01 -= dy01
+				e12 -= dy12
+				e20 -= dy20
+				px += 1
+			}
+			py += 1
+		}
+	}
+
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: SurfaceMono) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceMono, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				let v = src.GetPixel(sX0 + cx, sY0 + ry)
+				self.WritePixelUnchecked(dstArea.x + cx, dstArea.y + ry, v)
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, on: Bool, scale: I64) {
+		if scale <= 0 || self.clip.IsEmpty() { return }
+		let gw = FONT_5X7_WIDTH * scale
+		let gh = FONT_5X7_HEIGHT * scale
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
+		let g = Font5x7Glyph(ch)
+		if g == 0u64 { return }
+		var row = 0
+		for row < 7 {
+			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			if rowBits != 0u64 {
+				var col = 0
+				for col < 5 {
+					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+						if scale == 1 {
+							self.SetPixel(x + col, y + row, on)
+						} else {
+							self.FillRect(x + col * scale, y + row * scale, scale, scale, on)
+						}
+					}
+					col += 1
+				}
+			}
+			row += 1
+		}
+	}
+
+	@NoGC
+	pub fun DrawText(var self, x: I64, y: I64, text: String, on: Bool, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, on, scale)
+	}
+
+	@NoGC
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, on: Bool, scale: I64) {
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		let advX = FONT_5X7_ADVANCE_X * scale
+		let advY = FONT_5X7_ADVANCE_Y * scale
+		let glyphW = FONT_5X7_WIDTH * scale
+		var cx = x
+		var cy = y
+		var i = 0
+		for i < text.Len() {
+			let b = text.ByteAt(i)
+			if b == b'\n' {
+				cx = x
+				cy += advY
+			} else if b == b'\r' {
+			} else if b == b'\t' {
+				// ignore CR
+				cx += advX * 4
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+			} else {
+				if maxWidth > 0 && cx > x && cx + glyphW > x + maxWidth {
+					cx = x
+					cy += advY
+				}
+				self.DrawChar(cx, cy, b, on, scale)
+				cx += advX
+			}
+			i += 1
+		}
+	}
+}
+
+// --- PPM (Netpbm P3 ASCII & P6 Binary) Snapshot / Debug Exporters ---
+
+fun AppendAsciiBytes(var out: List[U8], s: String) {
+	var i = 0
+	for i < s.Len() {
+		out.Push(s.ByteAt(i))
+		i += 1
+	}
+}
+
+/// Exports a `SurfaceRgba` to Netpbm ASCII PPM (`P3`) text format for visual debugging and golden snapshots.
+pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			let c = surf.GetPixel(x, y)
+			sb.AppendI64(RgbaToR(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(RgbaToG(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(RgbaToB(c) as I64)
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
+pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8] {
+	let w = surf.Width()
+	let h = surf.Height()
+	var out: List[U8] = List.New()
+	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
+	AppendAsciiBytes(var out, header)
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			let c = surf.GetPixel(x, y)
+			out.Push(RgbaToR(c))
+			out.Push(RgbaToG(c))
+			out.Push(RgbaToB(c))
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+/// Exports a `Surface565` to Netpbm ASCII PPM (`P3`) text format.
+pub fun Surface565ToPpmP3(surf: Surface565) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			let c = surf.GetPixel(x, y)
+			sb.AppendI64(Rgb565ToR(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(Rgb565ToG(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(Rgb565ToB(c) as I64)
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
+pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8] {
+	let w = surf.Width()
+	let h = surf.Height()
+	var out: List[U8] = List.New()
+	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
+	AppendAsciiBytes(var out, header)
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			let c = surf.GetPixel(x, y)
+			out.Push(Rgb565ToR(c))
+			out.Push(Rgb565ToG(c))
+			out.Push(Rgb565ToB(c))
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+/// Exports a 1-bit `SurfaceMono` to Netpbm ASCII PPM (`P3`) text format (`true` -> white, `false` -> black).
+pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			if surf.GetPixel(x, y) {
+				sb.Append("255 255 255")
+			} else {
+				sb.Append("0 0 0")
+			}
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
+pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8] {
+	let w = surf.Width()
+	let h = surf.Height()
+	var out: List[U8] = List.New()
+	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
+	AppendAsciiBytes(var out, header)
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			let v = if surf.GetPixel(x, y) { 255u8 } else { 0u8 }
+			out.Push(v)
+			out.Push(v)
+			out.Push(v)
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+// --- Hosted Convenience Wrappers (`CanvasRgba` & `Canvas565`) ---
+
+/// GC-managed `RGBA8888` 2D canvas for hosted applications, CLI tools, and snapshot tests.
+pub struct CanvasRgba {
+	width: I64
+	height: I64
+	clip: ClipRect
+	pixels: List[U32]
+}
+
+def CanvasRgba {
+	/// Allocates a `width x height` `RGBA8888` canvas initialized to `COLOR_TRANSPARENT` (`0x00000000`).
+	pub fun New(width: I64, height: I64) -> CanvasRgba {
+		CanvasRgba.NewFilled(width, height, COLOR_TRANSPARENT)
+	}
+
+	/// Allocates a `width x height` `RGBA8888` canvas filled with `fill`.
+
+	pub fun NewFilled(width: I64, height: I64, fill: U32) -> CanvasRgba {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		let total = w * h
+		var px: List[U32] = List.New()
+		var i = 0
+		for i < total {
+			px.Push(fill)
+			i += 1
+		}
+		CanvasRgba{
+			width: w
+			height: h
+			clip: ClipRect.New(0, 0, w, h)
+			pixels: px
+		}
+	}
+
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	pub fun Len(self) -> I64 {
+		self.pixels.Len()
+	}
+
+	pub fun Pixels(self) -> List[U32] {
+		self.pixels
+	}
+
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	pub fun Clear(var self, color: U32) {
+		let px = self.pixels
+		let w = self.width
+		let h = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
+			surf.SetClip(cl)
+			surf.Clear(color)
+		}
+	}
+
+	pub fun ClearAll(var self, color: U32) {
+		let px = self.pixels
+		let w = self.width
+		let h = self.height
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
+			surf.ClearAll(color)
+		}
+	}
+
+	pub fun SetPixel(var self, x: I64, y: I64, color: U32) {
+		if !self.clip.Contains(x, y) { return }
+		self.pixels.Set(y * self.width + x, color)
+	}
+
+	pub fun BlendPixel(var self, x: I64, y: I64, src: U32) {
+		if !self.clip.Contains(x, y) { return }
+		let idx = y * self.width + x
+		let dst = self.pixels.Get(idx) ?? 0u32
+		self.pixels.Set(idx, AlphaBlendRgba(dst, src))
+	}
+
+	pub fun GetPixel(self, x: I64, y: I64) -> U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u32 }
+		self.pixels.Get(y * self.width + x) ?? 0u32
+	}
+
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U32].None
+		}
+		self.pixels.Get(y * self.width + x)
+	}
+
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.HLine(x, y, w, color)
+		}
+	}
+
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.VLine(x, y, h, color)
+		}
+	}
+
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawLine(x0, y0, x1, y1, color)
+		}
+	}
+
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlendRect(x, y, w, h, src)
+		}
+	}
+
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: CanvasRgba) {
+		let dstPx = self.pixels
+		let srcPx = src.pixels
+		let dw = self.width
+		let dh = self.height
+		let sw = src.width
+		let sh = src.height
+		let cl = self.clip
+		pin (dstPx, srcPx) {
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
+			dstSurf.SetClip(cl)
+			dstSurf.Blit(dstX, dstY, srcSurf)
+		}
+	}
+
+	pub fun BlitAlpha(var self, dstX: I64, dstY: I64, src: CanvasRgba) {
+		let dstPx = self.pixels
+		let srcPx = src.pixels
+		let dw = self.width
+		let dh = self.height
+		let sw = src.width
+		let sh = src.height
+		let cl = self.clip
+		pin (dstPx, srcPx) {
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
+			dstSurf.SetClip(cl)
+			dstSurf.BlitAlpha(dstX, dstY, srcSurf)
+		}
+	}
+
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let chH = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, chH) }
+			surf.SetClip(cl)
+			surf.DrawChar(x, y, ch, color, scale)
+		}
+	}
+
+	pub fun DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, color, scale)
+	}
+
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTextWrapped(x, y, maxWidth, text, color, scale)
+		}
+	}
+
+	/// Exports the canvas to Netpbm ASCII PPM (`P3`) format.
+
+	pub fun ToPpmP3(self) -> String {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		pin (px) {
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			SurfaceRgbaToPpmP3(surf)
+		}
+	}
+
+	/// Exports the canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+
+	pub fun ToPpmP6(self) -> List[U8] {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		pin (px) {
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			SurfaceRgbaToPpmP6(surf)
+		}
+	}
+}
+
+/// GC-managed `RGB565` 2D canvas for hosted applications, LCD simulator previews, and snapshot tests.
+pub struct Canvas565 {
+	width: I64
+	height: I64
+	clip: ClipRect
+	pixels: List[U16]
+}
+
+def Canvas565 {
+	/// Allocates a `width x height` `RGB565` canvas initialized to `RGB565_BLACK` (`0x0000`).
+	pub fun New(width: I64, height: I64) -> Canvas565 {
+		Canvas565.NewFilled(width, height, RGB565_BLACK)
+	}
+
+	/// Allocates a `width x height` `RGB565` canvas filled with `fill`.
+
+	pub fun NewFilled(width: I64, height: I64, fill: U16) -> Canvas565 {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		let total = w * h
+		var px: List[U16] = List.New()
+		var i = 0
+		for i < total {
+			px.Push(fill)
+			i += 1
+		}
+		Canvas565{
+			width: w
+			height: h
+			clip: ClipRect.New(0, 0, w, h)
+			pixels: px
+		}
+	}
+
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	pub fun Len(self) -> I64 {
+		self.pixels.Len()
+	}
+
+	pub fun Pixels(self) -> List[U16] {
+		self.pixels
+	}
+
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	pub fun Clear(var self, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.Clear(color)
+		}
+	}
+
+	pub fun ClearAll(var self, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.ClearAll(color)
+		}
+	}
+
+	pub fun SetPixel(var self, x: I64, y: I64, color: U16) {
+		if !self.clip.Contains(x, y) { return }
+		self.pixels.Set(y * self.width + x, color)
+	}
+
+	pub fun GetPixel(self, x: I64, y: I64) -> U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u16 }
+		self.pixels.Get(y * self.width + x) ?? 0u16
+	}
+
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U16].None
+		}
+		self.pixels.Get(y * self.width + x)
+	}
+
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.HLine(x, y, w, color)
+		}
+	}
+
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.VLine(x, y, h, color)
+		}
+	}
+
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawLine(x0, y0, x1, y1, color)
+		}
+	}
+
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: Canvas565) {
+		let dstPx = self.pixels
+		let srcPx = src.pixels
+		let dw = self.width
+		let dh = self.height
+		let sw = src.width
+		let sh = src.height
+		let cl = self.clip
+		pin (dstPx, srcPx) {
+			var dstSurf = unsafe { Surface565.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
+			let srcSurf = unsafe { Surface565.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
+			dstSurf.SetClip(cl)
+			dstSurf.Blit(dstX, dstY, srcSurf)
+		}
+	}
+
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U16, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let chH = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, chH) }
+			surf.SetClip(cl)
+			surf.DrawChar(x, y, ch, color, scale)
+		}
+	}
+
+	pub fun DrawText(var self, x: I64, y: I64, text: String, color: U16, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, color, scale)
+	}
+
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U16, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		pin (px) {
+			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTextWrapped(x, y, maxWidth, text, color, scale)
+		}
+	}
+
+	/// Exports the `RGB565` canvas to Netpbm ASCII PPM (`P3`) format.
+
+	pub fun ToPpmP3(self) -> String {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		pin (px) {
+			let surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			Surface565ToPpmP3(surf)
+		}
+	}
+
+	/// Exports the `RGB565` canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+
+	pub fun ToPpmP6(self) -> List[U8] {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		pin (px) {
+			let surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			Surface565ToPpmP6(surf)
+		}
+	}
+}
