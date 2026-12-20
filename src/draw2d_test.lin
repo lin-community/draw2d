@@ -536,6 +536,42 @@ fun TestHostedCanvasesAndPpmExporters(t: ^testing.Test) {
 }
 
 @Test
+fun TestCanvasPixelsReturnsDefensiveSnapshot(t: ^testing.Test) {
+	// D2-2 regression: Pixels() must return an independent snapshot for CanvasRgba.
+	var canvas = CanvasRgba.NewFilled(2, 2, COLOR_BLACK)
+	canvas.SetPixel(0, 0, COLOR_RED)
+	canvas.SetPixel(1, 1, COLOR_WHITE)
+	let pixels = canvas.Pixels()
+	t.Equal(pixels.Len(), 4)
+	t.Equal(pixels.Get(0) ?? 0u32, COLOR_RED)
+	t.Equal(pixels.Get(3) ?? 0u32, COLOR_WHITE)
+	pixels[0] = COLOR_BLUE
+	pixels[3] = COLOR_GREEN
+	t.Equal(canvas.GetPixel(0, 0), COLOR_RED)
+	t.Equal(canvas.GetPixel(1, 1), COLOR_WHITE)
+	// Later canvas mutations must not alter previously returned snapshots.
+	let beforeMutation = canvas.Pixels()
+	canvas.SetPixel(0, 0, COLOR_BLUE)
+	t.Equal(beforeMutation.Get(0) ?? 0u32, COLOR_RED)
+	t.Equal(pixels[0], COLOR_BLUE)
+	canvas.ClearAll(COLOR_TRANSPARENT)
+	t.Equal(beforeMutation.Get(0) ?? 0u32, COLOR_RED)
+	t.Equal(beforeMutation.Get(3) ?? 0u32, COLOR_WHITE)
+
+	// D2-2 regression: Pixels() must return an independent snapshot for Canvas565.
+	var c565 = Canvas565.NewFilled(2, 1, RGB565_BLACK)
+	c565.SetPixel(0, 0, RGB565_RED)
+	let pixels565 = c565.Pixels()
+	t.Equal(pixels565.Len(), 2)
+	t.Equal(pixels565.Get(0) ?? 0u16, RGB565_RED)
+	pixels565[0] = RGB565_BLUE
+	t.Equal(c565.GetPixel(0, 0), RGB565_RED)
+	let beforeMutation565 = c565.Pixels()
+	c565.SetPixel(0, 0, RGB565_GREEN)
+	t.Equal(beforeMutation565.Get(0) ?? 0u16, RGB565_RED)
+}
+
+@Test
 fun TestPathBuilderBufferReuseAndPpmAppend(t: ^testing.Test) {
 	// D2-1: PathBuilder + Clear reuses point storage across frames
 	var path = PathBuilder.New()

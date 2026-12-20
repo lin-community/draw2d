@@ -16,6 +16,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
   - Full printable ASCII (`0x20..=0x7E`) 5x7 bitmap font (`DrawChar`, `DrawText`, `DrawTextWrapped`, `TextWidth`, `TextHeight`) with integer scaling (`1x`, `2x`, ...) and `\n` line wrapping.
 - **Hosted Convenience Canvases & PPM Snapshots**:
   - `CanvasRgba` and `Canvas565` wrappers with `ToPpmP3()` (ASCII) and `ToPpmP6()` (binary) Netpbm exporters for visual debugging and golden snapshot tests.
+  - `Pixels()` returns an independent snapshot copy of the canvas pixel buffer; mutating the returned list never affects the canvas, and later canvas edits never alter previously returned snapshots.
 
 ## Installation
 

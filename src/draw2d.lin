@@ -2973,8 +2973,18 @@ def CanvasRgba {
 		}
 	}
 
+	/// Returns a snapshot copy of the canvas pixel buffer in row-major order.
+	///
+	/// The returned list is independent of this canvas: mutating it does not affect the canvas,
+	/// and subsequent canvas edits do not modify previously returned snapshots.
 	pub fun Pixels(self) -> List[U32] {
-		self.pixels
+		let out: List[U32] = []
+		var i: I64 = 0
+		for i < self.pixels.Len() {
+			out.Push(self.pixels[i])
+			i += 1
+		}
+		out
 	}
 
 	pub fun Bounds(self) -> ClipRect {
@@ -3341,8 +3351,18 @@ def Canvas565 {
 		}
 	}
 
+	/// Returns a snapshot copy of the canvas pixel buffer in row-major order.
+	///
+	/// The returned list is independent of this canvas: mutating it does not affect the canvas,
+	/// and subsequent canvas edits do not modify previously returned snapshots.
 	pub fun Pixels(self) -> List[U16] {
-		self.pixels
+		let out: List[U16] = []
+		var i: I64 = 0
+		for i < self.pixels.Len() {
+			out.Push(self.pixels[i])
+			i += 1
+		}
+		out
 	}
 
 	pub fun Bounds(self) -> ClipRect {
