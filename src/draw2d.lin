@@ -2644,23 +2644,8 @@ pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String {
 
 /// Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
 pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8] {
-	let w = surf.Width()
-	let h = surf.Height()
 	var out: List[U8] = List.New()
-	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
-	AppendAsciiBytes(var out, header)
-	var y = 0
-	for y < h {
-		var x = 0
-		for x < w {
-			let c = surf.GetPixel(x, y)
-			out.Push(RgbaToR(c))
-			out.Push(RgbaToG(c))
-			out.Push(RgbaToB(c))
-			x += 1
-		}
-		y += 1
-	}
+	AppendSurfaceRgbaPpmP6(var out, surf)
 	out
 }
 
@@ -2697,23 +2682,8 @@ pub fun Surface565ToPpmP3(surf: Surface565) -> String {
 
 /// Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
 pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8] {
-	let w = surf.Width()
-	let h = surf.Height()
 	var out: List[U8] = List.New()
-	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
-	AppendAsciiBytes(var out, header)
-	var y = 0
-	for y < h {
-		var x = 0
-		for x < w {
-			let c = surf.GetPixel(x, y)
-			out.Push(Rgb565ToR(c))
-			out.Push(Rgb565ToG(c))
-			out.Push(Rgb565ToB(c))
-			x += 1
-		}
-		y += 1
-	}
+	AppendSurface565PpmP6(var out, surf)
 	out
 }
 
@@ -2749,11 +2719,161 @@ pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String {
 
 /// Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
 pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8] {
+	var out: List[U8] = List.New()
+	AppendSurfaceMonoPpmP6(var out, surf)
+	out
+}
+
+// --- Reusable 2D Path Builder & Buffer-Reusing Export Helpers ---
+
+/// Reusable integer 2D path point buffer storing interleaved `(x, y)` coordinates.
+/// Reuse via `Clear()` to avoid per-frame point list allocations.
+pub struct PathBuilder {
+	points: List[I64]
+}
+
+def PathBuilder {
+	/// Creates an empty `PathBuilder`.
+	pub fun New() -> PathBuilder {
+		PathBuilder{ points: [] }
+	}
+
+	/// Clears all points while retaining the underlying buffer capacity for reuse.
+	pub fun Clear(var self) {
+		self.points.Clear()
+	}
+
+	/// Appends a point `(x, y)` to the path.
+	pub fun AddPoint(var self, x: I64, y: I64) {
+		self.points.Push(x)
+		self.points.Push(y)
+	}
+
+	/// Starts a new sub-path at `(x, y)` (same storage as `AddPoint`, preserving vertex order).
+	pub fun MoveTo(var self, x: I64, y: I64) {
+		self.AddPoint(x, y)
+	}
+
+	/// Appends a line endpoint `(x, y)` to the current sub-path.
+	pub fun LineTo(var self, x: I64, y: I64) {
+		self.AddPoint(x, y)
+	}
+
+	/// Returns the number of points currently stored.
+	pub fun PointCount(self) -> I64 {
+		self.points.Len() / 2
+	}
+
+	/// Returns `true` if the path has no points.
+	pub fun IsEmpty(self) -> Bool {
+		self.PointCount() == 0
+	}
+
+	/// Returns the raw interleaved coordinate list (`[x0, y0, x1, y1, ...]`).
+	pub fun Coordinates(self) -> List[I64] {
+		self.points
+	}
+
+	/// Computes the integer bounding box of all points in one pass, or an empty `ClipRect` if no points exist.
+	pub fun Bounds(self) -> ClipRect {
+		let count = self.PointCount()
+		if count == 0 { return ClipRect.New(0, 0, 0, 0) }
+		var minX = self.points[0]
+		var maxX = minX
+		var minY = self.points[1]
+		var maxY = minY
+		var i = 1
+		for i < count {
+			let px = self.points[i * 2]
+			let py = self.points[i * 2 + 1]
+			if px < minX {
+				minX = px
+			}
+			if px > maxX {
+				maxX = px
+			}
+			if py < minY {
+				minY = py
+			}
+			if py > maxY {
+				maxY = py
+			}
+			i += 1
+		}
+		ClipRect.New(minX, minY, maxX - minX + 1, maxY - minY + 1)
+	}
+
+	/// Strokes all connected path segments onto `canvas` without temporary allocations.
+	pub fun StrokeRgba(self, var canvas: CanvasRgba, color: U32) {
+		let count = self.PointCount()
+		if count < 2 { return }
+		var i = 1
+		for i < count {
+			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			i += 1
+		}
+	}
+
+	/// Strokes all connected path segments onto an `RGB565` `Canvas565`.
+	pub fun Stroke565(self, var canvas: Canvas565, color: U16) {
+		let count = self.PointCount()
+		if count < 2 { return }
+		var i = 1
+		for i < count {
+			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			i += 1
+		}
+	}
+}
+
+// --- Buffer-Reusing PPM P6 Append Helpers ---
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of `surf` into an existing output buffer.
+pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba) {
+	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
+	AppendAsciiBytes(var out, header)
 	let w = surf.Width()
 	let h = surf.Height()
-	var out: List[U8] = List.New()
-	let header = "P6\n" + I64ToString(w) + " " + I64ToString(h) + "\n255\n"
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			let c = surf.GetPixel(x, y)
+			out.Push(RgbaToR(c))
+			out.Push(RgbaToG(c))
+			out.Push(RgbaToB(c))
+			x += 1
+		}
+		y += 1
+	}
+}
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of `RGB565` `surf` into an existing buffer.
+pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565) {
+	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
 	AppendAsciiBytes(var out, header)
+	let w = surf.Width()
+	let h = surf.Height()
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			let c = surf.GetPixel(x, y)
+			out.Push(Rgb565ToR(c))
+			out.Push(Rgb565ToG(c))
+			out.Push(Rgb565ToB(c))
+			x += 1
+		}
+		y += 1
+	}
+}
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of 1-bit `surf` into an existing buffer.
+pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono) {
+	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
+	AppendAsciiBytes(var out, header)
+	let w = surf.Width()
+	let h = surf.Height()
 	var y = 0
 	for y < h {
 		var x = 0
@@ -2766,7 +2886,6 @@ pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8] {
 		}
 		y += 1
 	}
-	out
 }
 
 // --- Hosted Convenience Wrappers (`CanvasRgba` & `Canvas565`) ---
@@ -2815,6 +2934,33 @@ def CanvasRgba {
 
 	pub fun Len(self) -> I64 {
 		self.pixels.Len()
+	}
+
+	/// Resizes the canvas to `width x height`, reusing the existing pixel buffer storage.
+	pub fun Resize(var self, width: I64, height: I64, fill: U32) {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		self.width = w
+		self.height = h
+		self.clip = ClipRect.New(0, 0, w, h)
+		self.pixels.Clear()
+		let total = w * h
+		var i = 0
+		for i < total {
+			self.pixels.Push(fill)
+			i += 1
+		}
+	}
+
+	/// Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
+	pub fun AppendPpmP6(var self, var out: List[U8]) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		fixed (px) {
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			AppendSurfaceRgbaPpmP6(var out, surf)
+		}
 	}
 
 	pub fun Pixels(self) -> List[U32] {
@@ -3156,6 +3302,33 @@ def Canvas565 {
 
 	pub fun Len(self) -> I64 {
 		self.pixels.Len()
+	}
+
+	/// Resizes the canvas to `width x height`, reusing the existing pixel buffer storage.
+	pub fun Resize(var self, width: I64, height: I64, fill: U16) {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		self.width = w
+		self.height = h
+		self.clip = ClipRect.New(0, 0, w, h)
+		self.pixels.Clear()
+		let total = w * h
+		var i = 0
+		for i < total {
+			self.pixels.Push(fill)
+			i += 1
+		}
+	}
+
+	/// Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
+	pub fun AppendPpmP6(var self, var out: List[U8]) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		fixed (px) {
+			let surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			AppendSurface565PpmP6(var out, surf)
+		}
 	}
 
 	pub fun Pixels(self) -> List[U16] {

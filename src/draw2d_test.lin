@@ -2,6 +2,12 @@
 
 import std.testing
 
+struct BenchDrawState {
+	canvas: CanvasRgba
+	path: PathBuilder
+	out: List[U8]
+}
+
 /// Compile-time `@NoGC` proof: exercises every `@NoGC` color, clip, slice, surface, shape, blit, and text API
 /// using exclusively stack-allocated arrays (`Array[T, N]`) with zero GC allocations.
 @NoGC
@@ -527,4 +533,107 @@ fun TestHostedCanvasesAndPpmExporters(t: ^testing.Test) {
 	c565.SetPixel(1, 0, RGB565_BLUE)
 	t.Equal(c565.ToPpmP3(), "P3\n2 1\n255\n255 0 0 0 0 255\n")
 	t.Equal(c565.ToPpmP6().Len(), 11 + 6)
+}
+
+@Test
+fun TestPathBuilderBufferReuseAndPpmAppend(t: ^testing.Test) {
+	// D2-1: PathBuilder + Clear reuses point storage across frames
+	var path = PathBuilder.New()
+	t.Assert(path.IsEmpty())
+	path.MoveTo(2, 2)
+	path.LineTo(10, 2)
+	path.LineTo(10, 8)
+	t.Equal(path.PointCount(), 3)
+	let bounds = path.Bounds()
+	t.Assert(bounds == ClipRect.New(2, 2, 9, 7))
+
+	var canvas = CanvasRgba.New(16, 12)
+	canvas.Clear(COLOR_BLACK)
+	path.StrokeRgba(var canvas, COLOR_WHITE)
+	t.Equal(canvas.GetPixel(2, 2), COLOR_WHITE)
+	t.Equal(canvas.GetPixel(10, 2), COLOR_WHITE)
+	t.Equal(canvas.GetPixel(10, 8), COLOR_WHITE)
+	t.Equal(canvas.GetPixel(6, 2), COLOR_WHITE)
+
+	// Clear & rebuild with new points, verifying old point data is gone
+	path.Clear()
+	t.Assert(path.IsEmpty())
+	t.Equal(path.Coordinates().Len(), 0)
+	path.AddPoint(-1, -2)
+	path.AddPoint(3, 4)
+	t.Equal(path.PointCount(), 2)
+	t.Assert(path.Bounds() == ClipRect.New(-1, -2, 5, 7))
+
+	// Canvas565 path stroke
+	var c565 = Canvas565.New(16, 12)
+	c565.Clear(RGB565_BLACK)
+	var path565 = PathBuilder.New()
+	path565.MoveTo(1, 1)
+	path565.LineTo(8, 1)
+	path565.Stroke565(var c565, RGB565_GREEN)
+	t.Equal(c565.GetPixel(4, 1), RGB565_GREEN)
+	path565.Clear()
+	t.Equal(path565.PointCount(), 0)
+
+	// AppendPpmP6 reuses caller output buffer across multiple exports
+	var out: List[U8] = []
+	canvas.AppendPpmP6(var out)
+	let firstLen = out.Len()
+	t.Assert(firstLen > 0)
+	let expectedSingle = canvas.ToPpmP6()
+	t.Equal(out.Len(), expectedSingle.Len())
+	var i = 0
+	for i < firstLen {
+		t.Equal(out[i], expectedSingle[i])
+		i += 1
+	}
+	out.Clear()
+	canvas.AppendPpmP6(var out)
+	t.Equal(out.Len(), firstLen)
+	out.Clear()
+	c565.AppendPpmP6(var out)
+	t.Equal(out.Len(), 13 + 16 * 12 * 3)
+	out.Clear()
+
+	// CanvasRgba/Canvas565 Resize reuses storage while preserving dimensions/clip
+	var resized = CanvasRgba.New(4, 4)
+	resized.SetPixel(0, 0, COLOR_RED)
+	resized.Resize(3, 2, COLOR_BLUE)
+	t.Equal(resized.Width(), 3)
+	t.Equal(resized.Height(), 2)
+	t.Equal(resized.GetPixel(0, 0), COLOR_BLUE)
+	t.Equal(resized.Len(), 6)
+	var resized565 = Canvas565.New(4, 4)
+	resized565.Resize(2, 3, RGB565_WHITE)
+	t.Equal(resized565.Width(), 2)
+	t.Equal(resized565.GetPixel(1, 2), RGB565_WHITE)
+}
+
+@Bench
+fun BenchPathStrokeRgba(b: ^testing.Bench) {
+	let st = box BenchDrawState{ canvas: CanvasRgba.New(128, 128); path: PathBuilder.New(); out: [] }
+	b.Iter(() => {
+		st.canvas.Clear(COLOR_BLACK)
+		st.path.Clear()
+		var i = 0
+		for i < 64 {
+			st.path.AddPoint(i * 2, i * 7 % 128)
+			i += 1
+		}
+		st.path.StrokeRgba(var st.canvas, COLOR_WHITE)
+		b.Keep(st.canvas.GetPixel(64, 64))
+	})
+}
+
+@Bench
+fun BenchPpmP6ExportReuse(b: ^testing.Bench) {
+	let st = box BenchDrawState{ canvas: CanvasRgba.New(64, 64); path: PathBuilder.New(); out: [] }
+	st.canvas.Clear(COLOR_BLACK)
+	st.canvas.FillRect(8, 8, 32, 32, COLOR_RED)
+	b.SetBytes(64 * 64 * 3)
+	b.Iter(() => {
+		st.out.Clear()
+		st.canvas.AppendPpmP6(var st.out)
+		b.Keep(st.out.Len())
+	})
 }
