@@ -544,6 +544,13 @@ fun TestPathBuilderBufferReuseAndPpmAppend(t: ^testing.Test) {
 	path.LineTo(10, 2)
 	path.LineTo(10, 8)
 	t.Equal(path.PointCount(), 3)
+	// D2-1 regression: Coordinates() must return an independent snapshot, not internal storage.
+	let snapshot = path.Coordinates()
+	t.Equal(snapshot.Len(), 6)
+	t.Equal(snapshot[0], 2)
+	t.Equal(snapshot[5], 8)
+	snapshot[0] = 999
+	t.Equal(path.Coordinates()[0], 2)
 	let bounds = path.Bounds()
 	t.Assert(bounds == ClipRect.New(2, 2, 9, 7))
 
@@ -555,10 +562,15 @@ fun TestPathBuilderBufferReuseAndPpmAppend(t: ^testing.Test) {
 	t.Equal(canvas.GetPixel(10, 8), COLOR_WHITE)
 	t.Equal(canvas.GetPixel(6, 2), COLOR_WHITE)
 
-	// Clear & rebuild with new points, verifying old point data is gone
+	// Clear & rebuild with new points, verifying old point data is gone and prior snapshots survive.
 	path.Clear()
 	t.Assert(path.IsEmpty())
 	t.Equal(path.Coordinates().Len(), 0)
+	t.Equal(snapshot.Len(), 6)
+	t.Equal(snapshot[0], 999)
+	t.Equal(snapshot[1], 2)
+	t.Equal(snapshot[4], 10)
+	t.Equal(snapshot[5], 8)
 	path.AddPoint(-1, -2)
 	path.AddPoint(3, 4)
 	t.Equal(path.PointCount(), 2)
