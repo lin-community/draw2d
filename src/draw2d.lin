@@ -307,7 +307,7 @@ def ClipRect {
 
 // --- `@NoGC` Mutable Contiguous Buffer View ---
 
-/// Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or pinned `List[T]`).
+/// Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or `fixed` `List[T]`).
 pub struct MutSlice[T] {
 	ptr: *T
 	len: I64
@@ -2842,7 +2842,7 @@ def CanvasRgba {
 		let w = self.width
 		let h = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
 			surf.SetClip(cl)
 			surf.Clear(color)
@@ -2853,7 +2853,7 @@ def CanvasRgba {
 		let px = self.pixels
 		let w = self.width
 		let h = self.height
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
 			surf.ClearAll(color)
 		}
@@ -2888,7 +2888,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.HLine(x, y, w, color)
@@ -2900,7 +2900,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.VLine(x, y, h, color)
@@ -2912,7 +2912,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawLine(x0, y0, x1, y1, color)
@@ -2924,7 +2924,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawRect(x, y, w, h, color)
@@ -2936,7 +2936,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillRect(x, y, w, h, color)
@@ -2948,7 +2948,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.BlendRect(x, y, w, h, src)
@@ -2960,7 +2960,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawRoundedRect(x, y, w, h, r, color)
@@ -2972,7 +2972,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillRoundedRect(x, y, w, h, r, color)
@@ -2984,7 +2984,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawCircle(cx, cy, r, color)
@@ -2996,7 +2996,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillCircle(cx, cy, r, color)
@@ -3008,7 +3008,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawTriangle(x0, y0, x1, y1, x2, y2, color)
@@ -3020,7 +3020,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillTriangle(x0, y0, x1, y1, x2, y2, color)
@@ -3035,7 +3035,7 @@ def CanvasRgba {
 		let sw = src.width
 		let sh = src.height
 		let cl = self.clip
-		pin (dstPx, srcPx) {
+		fixed (dstPx, srcPx) {
 			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
 			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
 			dstSurf.SetClip(cl)
@@ -3051,7 +3051,7 @@ def CanvasRgba {
 		let sw = src.width
 		let sh = src.height
 		let cl = self.clip
-		pin (dstPx, srcPx) {
+		fixed (dstPx, srcPx) {
 			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
 			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
 			dstSurf.SetClip(cl)
@@ -3064,7 +3064,7 @@ def CanvasRgba {
 		let cw = self.width
 		let chH = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, chH) }
 			surf.SetClip(cl)
 			surf.DrawChar(x, y, ch, color, scale)
@@ -3080,7 +3080,7 @@ def CanvasRgba {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawTextWrapped(x, y, maxWidth, text, color, scale)
@@ -3093,7 +3093,7 @@ def CanvasRgba {
 		let px = self.pixels
 		let cw = self.width
 		let ch = self.height
-		pin (px) {
+		fixed (px) {
 			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			SurfaceRgbaToPpmP3(surf)
 		}
@@ -3105,7 +3105,7 @@ def CanvasRgba {
 		let px = self.pixels
 		let cw = self.width
 		let ch = self.height
-		pin (px) {
+		fixed (px) {
 			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			SurfaceRgbaToPpmP6(surf)
 		}
@@ -3183,7 +3183,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.Clear(color)
@@ -3194,7 +3194,7 @@ def Canvas565 {
 		let px = self.pixels
 		let cw = self.width
 		let ch = self.height
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.ClearAll(color)
 		}
@@ -3222,7 +3222,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.HLine(x, y, w, color)
@@ -3234,7 +3234,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.VLine(x, y, h, color)
@@ -3246,7 +3246,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawLine(x0, y0, x1, y1, color)
@@ -3258,7 +3258,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawRect(x, y, w, h, color)
@@ -3270,7 +3270,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillRect(x, y, w, h, color)
@@ -3282,7 +3282,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawRoundedRect(x, y, w, h, r, color)
@@ -3294,7 +3294,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillRoundedRect(x, y, w, h, r, color)
@@ -3306,7 +3306,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawCircle(cx, cy, r, color)
@@ -3318,7 +3318,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillCircle(cx, cy, r, color)
@@ -3330,7 +3330,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawTriangle(x0, y0, x1, y1, x2, y2, color)
@@ -3342,7 +3342,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillTriangle(x0, y0, x1, y1, x2, y2, color)
@@ -3357,7 +3357,7 @@ def Canvas565 {
 		let sw = src.width
 		let sh = src.height
 		let cl = self.clip
-		pin (dstPx, srcPx) {
+		fixed (dstPx, srcPx) {
 			var dstSurf = unsafe { Surface565.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
 			let srcSurf = unsafe { Surface565.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
 			dstSurf.SetClip(cl)
@@ -3370,7 +3370,7 @@ def Canvas565 {
 		let cw = self.width
 		let chH = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, chH) }
 			surf.SetClip(cl)
 			surf.DrawChar(x, y, ch, color, scale)
@@ -3386,7 +3386,7 @@ def Canvas565 {
 		let cw = self.width
 		let ch = self.height
 		let cl = self.clip
-		pin (px) {
+		fixed (px) {
 			var surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.DrawTextWrapped(x, y, maxWidth, text, color, scale)
@@ -3399,7 +3399,7 @@ def Canvas565 {
 		let px = self.pixels
 		let cw = self.width
 		let ch = self.height
-		pin (px) {
+		fixed (px) {
 			let surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			Surface565ToPpmP3(surf)
 		}
@@ -3411,7 +3411,7 @@ def Canvas565 {
 		let px = self.pixels
 		let cw = self.width
 		let ch = self.height
-		pin (px) {
+		fixed (px) {
 			let surf = unsafe { Surface565.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			Surface565ToPpmP6(surf)
 		}

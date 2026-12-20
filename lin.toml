@@ -1,6 +1,7 @@
 [package]
 name = "draw2d"
-version = "0.1.0"
+version = "0.1.1"
+lin = ">=0.18.0"
 entry = "src"
 description = "Zero-dependency 2D software framebuffer, @NoGC raster primitives (RGB565/RGBA8888/Mono1), clipping, and built-in bitmap font renderer."
 description_zh = "零依赖极简 2D 帧缓冲与 @NoGC 绘图辅助库，支持 RGB565/RGBA8888/单色位图、裁剪、几何光栅化与内置点阵字体。"
