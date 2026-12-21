@@ -657,6 +657,171 @@ fun TestPathBuilderBufferReuseAndPpmAppend(t: ^testing.Test) {
 	t.Equal(resized565.GetPixel(1, 2), RGB565_WHITE)
 }
 
+@Test
+fun TestLargeCanvasFillResizeAndSnapshotReuse(t: ^testing.Test) {
+	// 300x200 crosses multiple 256-pixel fill-pattern chunks; verify exact fill and dimensions.
+	let w = 300
+	let h = 200
+	let fill = Rgba(17, 34, 51, 255)
+	var canvas = CanvasRgba.NewFilled(w, h, fill)
+	t.Equal(canvas.Len(), w * h)
+	t.Equal(canvas.Width(), w)
+	t.Equal(canvas.Height(), h)
+	t.Equal(canvas.GetPixel(0, 0), fill)
+	t.Equal(canvas.GetPixel(256, 0), fill)
+	t.Equal(canvas.GetPixel(w - 1, h - 1), fill)
+
+	// Snapshot is complete and independent of later canvas/snapshot mutations.
+	canvas.SetPixel(0, 0, COLOR_RED)
+	canvas.SetPixel(w - 1, h - 1, COLOR_BLUE)
+	let snap = canvas.Pixels()
+	t.Equal(snap.Len(), w * h)
+	t.Equal(snap[0], COLOR_RED)
+	t.Equal(snap[1], fill)
+	t.Equal(snap[w * h - 1], COLOR_BLUE)
+	snap[0] = COLOR_GREEN
+	t.Equal(canvas.GetPixel(0, 0), COLOR_RED)
+
+	// Resize reuses pixel storage and clears stale contents on both shrink and grow.
+	canvas.Resize(100, 50, COLOR_CYAN)
+	t.Equal(canvas.Len(), 5000)
+	t.Equal(canvas.GetPixel(0, 0), COLOR_CYAN)
+	t.Equal(canvas.GetPixel(99, 49), COLOR_CYAN)
+	canvas.Resize(w, h, COLOR_BLACK)
+	t.Equal(canvas.Len(), w * h)
+	t.Equal(canvas.GetPixel(0, 0), COLOR_BLACK)
+	t.Equal(canvas.GetPixel(w - 1, h - 1), COLOR_BLACK)
+	// Prior snapshot survives resizes and edits untouched.
+	t.Equal(snap[0], COLOR_GREEN)
+	t.Equal(snap[1], fill)
+
+	// Canvas565 large fill, snapshot and resize reuse.
+	let fill565 = RGB565_GREEN
+	var c565 = Canvas565.NewFilled(w, h, fill565)
+	t.Equal(c565.Len(), w * h)
+	t.Equal(c565.GetPixel(0, 0), fill565)
+	t.Equal(c565.GetPixel(w - 1, h - 1), fill565)
+	c565.SetPixel(257, 1, RGB565_RED)
+	let snap565 = c565.Pixels()
+	t.Equal(snap565.Len(), w * h)
+	t.Equal(snap565[257 + 300], RGB565_RED)
+	snap565[0] = RGB565_BLUE
+	t.Equal(c565.GetPixel(0, 0), fill565)
+	c565.Resize(64, 32, RGB565_YELLOW)
+	t.Equal(c565.Len(), 2048)
+	t.Equal(c565.GetPixel(63, 31), RGB565_YELLOW)
+	// Empty canvas snapshot stays empty.
+	let empty = CanvasRgba.New(0, 0).Pixels()
+	t.Equal(empty.Len(), 0)
+}
+
+@Test
+fun TestLargePpmP6BatchExportAndBufferReuse(t: ^testing.Test) {
+	let w = 300
+	let h = 200
+	let header = "P6\n300 200\n255\n"
+	var canvas = CanvasRgba.NewFilled(w, h, Rgba(10, 20, 30, 255))
+	canvas.SetPixel(0, 0, Rgba(255, 0, 0, 255))
+	canvas.SetPixel(256, 0, Rgba(0, 255, 0, 255))
+	canvas.SetPixel(w - 1, h - 1, Rgba(0, 0, 255, 255))
+
+	// Append into a non-empty buffer preserves existing prefix and batches > 256 pixels (768-byte chunks).
+	var out: List[U8] = []
+	out.AppendSlice("X".Bytes())
+	canvas.AppendPpmP6(var out)
+	t.Equal(out.Len(), 1 + header.Len() + w * h * 3)
+	t.Equal(out[0], b'X')
+	var i = 0
+	for i < header.Len() {
+		t.Equal(out[1 + i], header.ByteAt(i))
+		i += 1
+	}
+	let pxBase = 1 + header.Len()
+	t.Equal(out[pxBase], 255u8)
+	t.Equal(out[pxBase + 1], 0u8)
+	t.Equal(out[pxBase + 2], 0u8)
+	t.Equal(out[pxBase + 3], 10u8)
+	t.Equal(out[pxBase + 4], 20u8)
+	t.Equal(out[pxBase + 5], 30u8)
+	let greenOffset = pxBase + 256 * 3
+	t.Equal(out[greenOffset], 0u8)
+	t.Equal(out[greenOffset + 1], 255u8)
+	t.Equal(out[greenOffset + 2], 0u8)
+	let lastOffset = pxBase + (w * h - 1) * 3
+	t.Equal(out[lastOffset], 0u8)
+	t.Equal(out[lastOffset + 1], 0u8)
+	t.Equal(out[lastOffset + 2], 255u8)
+
+	// Reuse and compare byte-for-byte against one-shot exporter.
+	out.Clear()
+	canvas.AppendPpmP6(var out)
+	let oneShot = canvas.ToPpmP6()
+	t.Equal(out.Len(), oneShot.Len())
+	var j = 0
+	for j < oneShot.Len() {
+		t.Equal(out[j], oneShot[j])
+		j += 1
+	}
+
+	// RGB565 large PPM P6 append crossing chunk boundaries.
+	var c565 = Canvas565.NewFilled(w, h, RGB565_RED)
+	c565.SetPixel(257, 2, RGB565_BLUE)
+	var out565: List[U8] = []
+	c565.AppendPpmP6(var out565)
+	t.Equal(out565.Len(), header.Len() + w * h * 3)
+	let blueOffset = header.Len() + (2 * w + 257) * 3
+	t.Equal(out565[blueOffset], Rgb565ToR(RGB565_BLUE))
+	t.Equal(out565[blueOffset + 1], Rgb565ToG(RGB565_BLUE))
+	t.Equal(out565[blueOffset + 2], Rgb565ToB(RGB565_BLUE))
+	let oneShot565 = c565.ToPpmP6()
+	t.Equal(out565.Len(), oneShot565.Len())
+
+	// Mono1 large PPM P6 append (1 page SSD1306 layout) crossing 768-byte chunk boundary.
+	var monoBuf: Array[U8, 300] = Array.Zero()
+	var mono = unsafe { SurfaceMono.FromRaw(monoBuf.AsPtr(), monoBuf.Len(), 300, 4, .Ssd1306Page) }
+	mono.SetPixel(0, 0, true)
+	mono.SetPixel(299, 3, true)
+	let monoHeader = "P6\n300 4\n255\n"
+	var monoOut: List[U8] = []
+	AppendSurfaceMonoPpmP6(var monoOut, mono)
+	t.Equal(monoOut.Len(), monoHeader.Len() + w * 4 * 3)
+	t.Equal(monoOut[monoHeader.Len()], 255u8)
+	t.Equal(monoOut[monoHeader.Len() + 3], 0u8)
+	let monoLast = monoHeader.Len() + (4 * w - 1) * 3
+	t.Equal(monoOut[monoLast], 255u8)
+	t.Equal(monoOut[monoLast + 1], 255u8)
+	t.Equal(monoOut[monoLast + 2], 255u8)
+	let monoOneShot = SurfaceMonoToPpmP6(mono)
+	t.Equal(monoOut.Len(), monoOneShot.Len())
+}
+
+@Test
+fun TestLargePathBuilderSnapshotAndReuse(t: ^testing.Test) {
+	var path = PathBuilder.New()
+	var i = 0
+	for i < 1000 {
+		path.AddPoint(i, i * 2)
+		i += 1
+	}
+	t.Equal(path.PointCount(), 1000)
+	let coords = path.Coordinates()
+	t.Equal(coords.Len(), 2000)
+	t.Equal(coords[0], 0)
+	t.Equal(coords[1], 0)
+	t.Equal(coords[1998], 999)
+	t.Equal(coords[1999], 1998)
+	coords[0] = -1
+	t.Equal(path.Coordinates()[0], 0)
+	t.Assert(path.Bounds() == ClipRect.New(0, 0, 1000, 1999))
+	path.Clear()
+	t.Assert(path.IsEmpty())
+	t.Equal(coords.Len(), 2000)
+	path.AddPoint(5, 6)
+	t.Equal(path.PointCount(), 1)
+	t.Equal(path.Coordinates()[0], 5)
+	t.Equal(path.Coordinates()[1], 6)
+}
+
 @Bench
 fun BenchPathStrokeRgba(b: ^testing.Bench) {
 	let st = box BenchDrawState{ canvas: CanvasRgba.New(128, 128); path: PathBuilder.New(); out: [] }

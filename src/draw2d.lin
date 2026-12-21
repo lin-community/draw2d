@@ -2603,12 +2603,78 @@ def SurfaceMono {
 
 // --- PPM (Netpbm P3 ASCII & P6 Binary) Snapshot / Debug Exporters ---
 
-fun AppendAsciiBytes(var out: List[U8], s: String) {
-	var i = 0
-	for i < s.Len() {
-		out.Push(s.ByteAt(i))
-		i += 1
+@NoGC
+fun PpmP6EstimateBytes(w: I64, h: I64) -> I64 {
+	let pixels = if w > 0 && h > 0 { w * h } else { 0 }
+	pixels * 3 + 64
+}
+
+@NoGC
+fun AppendDecimalBytes(p: *U8, posIn: I64, valueIn: I64) -> I64 {
+	var pos = posIn
+	var v = valueIn
+	if v < 0 {
+		unsafe {
+			p[pos] = b'-'
+		}
+		pos += 1
+		v = -v
 	}
+	if v == 0 {
+		unsafe {
+			p[pos] = b'0'
+		}
+		return pos + 1
+	}
+	var digits: Array[U8, 24] = Array.Zero()
+	let dp = unsafe { digits.AsPtr() }
+	var n = 0
+	for v > 0 {
+		let d = v % 10
+		unsafe {
+			dp[n] = (48 + d) as U8
+		}
+		n += 1
+		v = v / 10
+	}
+	var i = n - 1
+	for i >= 0 {
+		unsafe {
+			p[pos] = dp[i]
+		}
+		pos += 1
+		i -= 1
+	}
+	pos
+}
+
+/// Appends the `P6\n<w> <h>\n255\n` header and reserves exact capacity for all RGB pixel bytes.
+fun AppendPpmP6Header(var out: List[U8], w: I64, h: I64) {
+	var scratch: Array[U8, 64] = Array.Zero()
+	let sp = unsafe { scratch.AsPtr() }
+	unsafe {
+		sp[0] = b'P'
+		sp[1] = b'6'
+		sp[2] = b'\n'
+	}
+	var n = 3
+	n = AppendDecimalBytes(sp, n, w)
+	unsafe {
+		sp[n] = b' '
+	}
+	n += 1
+	n = AppendDecimalBytes(sp, n, h)
+	unsafe {
+		sp[n] = b'\n'
+		sp[n + 1] = b'2'
+		sp[n + 2] = b'5'
+		sp[n + 3] = b'5'
+		sp[n + 4] = b'\n'
+	}
+	n += 5
+	let pixels = if w > 0 && h > 0 { w * h } else { 0 }
+	out.Reserve(n + pixels * 3)
+	out.AppendSlice(scratch.AsSlice()[0..n])
 }
 
 /// Exports a `SurfaceRgba` to Netpbm ASCII PPM (`P3`) text format for visual debugging and golden snapshots.
@@ -2644,7 +2710,7 @@ pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String {
 
 /// Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
 pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8] {
-	var out: List[U8] = List.New()
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
 	AppendSurfaceRgbaPpmP6(var out, surf)
 	out
 }
@@ -2682,7 +2748,7 @@ pub fun Surface565ToPpmP3(surf: Surface565) -> String {
 
 /// Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
 pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8] {
-	var out: List[U8] = List.New()
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
 	AppendSurface565PpmP6(var out, surf)
 	out
 }
@@ -2719,7 +2785,7 @@ pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String {
 
 /// Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
 pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8] {
-	var out: List[U8] = List.New()
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
 	AppendSurfaceMonoPpmP6(var out, surf)
 	out
 }
@@ -2733,9 +2799,9 @@ pub struct PathBuilder {
 }
 
 def PathBuilder {
-	/// Creates an empty `PathBuilder`.
+	/// Creates an empty `PathBuilder` with preallocated point capacity for reuse across frames.
 	pub fun New() -> PathBuilder {
-		PathBuilder{ points: [] }
+		PathBuilder{ points: List[I64].WithCapacity(32) }
 	}
 
 	/// Clears all points while retaining the underlying buffer capacity for reuse.
@@ -2775,12 +2841,8 @@ def PathBuilder {
 	/// do not modify previously returned coordinates, and mutating the snapshot does not affect
 	/// the builder.
 	pub fun Coordinates(self) -> List[I64] {
-		let out: List[I64] = []
-		var i: I64 = 0
-		for i < self.points.Len() {
-			out.Push(self.points[i])
-			i += 1
-		}
+		let out = List[I64].WithCapacity(self.points.Len())
+		out.AppendAll(self.points)
 		out
 	}
 
@@ -2840,65 +2902,189 @@ def PathBuilder {
 
 /// Appends the Netpbm binary PPM (`P6`) byte representation of `surf` into an existing output buffer.
 pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba) {
-	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
-	AppendAsciiBytes(var out, header)
 	let w = surf.Width()
 	let h = surf.Height()
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let stride = surf.Stride()
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
 	var y = 0
 	for y < h {
+		let base = y * stride
 		var x = 0
 		for x < w {
-			let c = surf.GetPixel(x, y)
-			out.Push(RgbaToR(c))
-			out.Push(RgbaToG(c))
-			out.Push(RgbaToB(c))
+			if chunkLen + 3 > 768 {
+				out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+				chunkLen = 0
+			}
+			let c = unsafe { ptr[base + x] }
+			unsafe {
+				cp[chunkLen] = RgbaToR(c)
+				cp[chunkLen + 1] = RgbaToG(c)
+				cp[chunkLen + 2] = RgbaToB(c)
+			}
+			chunkLen += 3
 			x += 1
 		}
 		y += 1
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
 	}
 }
 
 /// Appends the Netpbm binary PPM (`P6`) byte representation of `RGB565` `surf` into an existing buffer.
 pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565) {
-	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
-	AppendAsciiBytes(var out, header)
 	let w = surf.Width()
 	let h = surf.Height()
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let stride = surf.Stride()
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
 	var y = 0
 	for y < h {
+		let base = y * stride
 		var x = 0
 		for x < w {
-			let c = surf.GetPixel(x, y)
-			out.Push(Rgb565ToR(c))
-			out.Push(Rgb565ToG(c))
-			out.Push(Rgb565ToB(c))
+			if chunkLen + 3 > 768 {
+				out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+				chunkLen = 0
+			}
+			let c = unsafe { ptr[base + x] }
+			unsafe {
+				cp[chunkLen] = Rgb565ToR(c)
+				cp[chunkLen + 1] = Rgb565ToG(c)
+				cp[chunkLen + 2] = Rgb565ToB(c)
+			}
+			chunkLen += 3
 			x += 1
 		}
 		y += 1
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
 	}
 }
 
 /// Appends the Netpbm binary PPM (`P6`) byte representation of 1-bit `surf` into an existing buffer.
 pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono) {
-	let header = "P6\n" + I64ToString(surf.Width()) + " " + I64ToString(surf.Height()) + "\n255\n"
-	AppendAsciiBytes(var out, header)
 	let w = surf.Width()
 	let h = surf.Height()
-	var y = 0
-	for y < h {
-		var x = 0
-		for x < w {
-			let v = if surf.GetPixel(x, y) { 255u8 } else { 0u8 }
-			out.Push(v)
-			out.Push(v)
-			out.Push(v)
-			x += 1
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
+	match surf.Layout() {
+		.Ssd1306Page => {
+			var y = 0
+			for y < h {
+				let pageBase = (y >> 3) * w
+				let mask = (1 << (y & 7)) as U8
+				var x = 0
+				for x < w {
+					if chunkLen + 3 > 768 {
+						out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+						chunkLen = 0
+					}
+					let on = unsafe { ptr[pageBase + x] } & mask != 0u8
+					let v = if on { 255u8 } else { 0u8 }
+					unsafe {
+						cp[chunkLen] = v
+						cp[chunkLen + 1] = v
+						cp[chunkLen + 2] = v
+					}
+					chunkLen += 3
+					x += 1
+				}
+				y += 1
+			}
 		}
-		y += 1
+		.RowMajor => {
+			let rowBytes = w + 7 >> 3
+			var y = 0
+			for y < h {
+				let rowBase = y * rowBytes
+				var x = 0
+				for x < w {
+					if chunkLen + 3 > 768 {
+						out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+						chunkLen = 0
+					}
+					let mask = (0x80 >> (x & 7)) as U8
+					let on = unsafe { ptr[rowBase + (x >> 3)] } & mask != 0u8
+					let v = if on { 255u8 } else { 0u8 }
+					unsafe {
+						cp[chunkLen] = v
+						cp[chunkLen + 1] = v
+						cp[chunkLen + 2] = v
+					}
+					chunkLen += 3
+					x += 1
+				}
+				y += 1
+			}
+		}
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
 	}
 }
 
 // --- Hosted Convenience Wrappers (`CanvasRgba` & `Canvas565`) ---
+
+fun FillRgbaPixels(var dst: List[U32], fill: U32, count: I64) {
+	if count <= 0 { return }
+	let chunk = MinI64(count, 256)
+	var pattern: Array[U32, 256] = Array.Zero()
+	let pp = unsafe { pattern.AsPtr() }
+	var i = 0
+	for i < chunk {
+		unsafe {
+			pp[i] = fill
+		}
+		i += 1
+	}
+	let pat = pattern.AsSlice()[0..chunk]
+	var remain = count
+	for remain >= chunk {
+		dst.AppendSlice(pat)
+		remain -= chunk
+	}
+	if remain > 0 {
+		dst.AppendSlice(pattern.AsSlice()[0..remain])
+	}
+}
+
+fun Fill565Pixels(var dst: List[U16], fill: U16, count: I64) {
+	if count <= 0 { return }
+	let chunk = MinI64(count, 256)
+	var pattern: Array[U16, 256] = Array.Zero()
+	let pp = unsafe { pattern.AsPtr() }
+	var i = 0
+	for i < chunk {
+		unsafe {
+			pp[i] = fill
+		}
+		i += 1
+	}
+	let pat = pattern.AsSlice()[0..chunk]
+	var remain = count
+	for remain >= chunk {
+		dst.AppendSlice(pat)
+		remain -= chunk
+	}
+	if remain > 0 {
+		dst.AppendSlice(pattern.AsSlice()[0..remain])
+	}
+}
 
 /// GC-managed `RGBA8888` 2D canvas for hosted applications, CLI tools, and snapshot tests.
 pub struct CanvasRgba {
@@ -2920,12 +3106,8 @@ def CanvasRgba {
 		let w = if width > 0 && height > 0 { width } else { 0 }
 		let h = if width > 0 && height > 0 { height } else { 0 }
 		let total = w * h
-		var px: List[U32] = List.New()
-		var i = 0
-		for i < total {
-			px.Push(fill)
-			i += 1
-		}
+		var px: List[U32] = List[U32].WithCapacity(total)
+		FillRgbaPixels(var px, fill, total)
 		CanvasRgba{
 			width: w
 			height: h
@@ -2955,11 +3137,8 @@ def CanvasRgba {
 		self.clip = ClipRect.New(0, 0, w, h)
 		self.pixels.Clear()
 		let total = w * h
-		var i = 0
-		for i < total {
-			self.pixels.Push(fill)
-			i += 1
-		}
+		self.pixels.Reserve(total)
+		FillRgbaPixels(var self.pixels, fill, total)
 	}
 
 	/// Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
@@ -2978,12 +3157,8 @@ def CanvasRgba {
 	/// The returned list is independent of this canvas: mutating it does not affect the canvas,
 	/// and subsequent canvas edits do not modify previously returned snapshots.
 	pub fun Pixels(self) -> List[U32] {
-		let out: List[U32] = []
-		var i: I64 = 0
-		for i < self.pixels.Len() {
-			out.Push(self.pixels[i])
-			i += 1
-		}
+		let out = List[U32].WithCapacity(self.pixels.Len())
+		out.AppendAll(self.pixels)
 		out
 	}
 
@@ -3298,12 +3473,8 @@ def Canvas565 {
 		let w = if width > 0 && height > 0 { width } else { 0 }
 		let h = if width > 0 && height > 0 { height } else { 0 }
 		let total = w * h
-		var px: List[U16] = List.New()
-		var i = 0
-		for i < total {
-			px.Push(fill)
-			i += 1
-		}
+		var px: List[U16] = List[U16].WithCapacity(total)
+		Fill565Pixels(var px, fill, total)
 		Canvas565{
 			width: w
 			height: h
@@ -3333,11 +3504,8 @@ def Canvas565 {
 		self.clip = ClipRect.New(0, 0, w, h)
 		self.pixels.Clear()
 		let total = w * h
-		var i = 0
-		for i < total {
-			self.pixels.Push(fill)
-			i += 1
-		}
+		self.pixels.Reserve(total)
+		Fill565Pixels(var self.pixels, fill, total)
 	}
 
 	/// Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
@@ -3356,12 +3524,8 @@ def Canvas565 {
 	/// The returned list is independent of this canvas: mutating it does not affect the canvas,
 	/// and subsequent canvas edits do not modify previously returned snapshots.
 	pub fun Pixels(self) -> List[U16] {
-		let out: List[U16] = []
-		var i: I64 = 0
-		for i < self.pixels.Len() {
-			out.Push(self.pixels[i])
-			i += 1
-		}
+		let out = List[U16].WithCapacity(self.pixels.Len())
+		out.AppendAll(self.pixels)
 		out
 	}
 
