@@ -1,6 +1,6 @@
 [package]
 name = "draw2d"
-version = "0.1.4"
+version = "0.1.5"
 lin = ">=0.20.0"
 entry = "src"
 description = "Zero-dependency 2D software framebuffer, @NoGC raster primitives (RGB565/RGBA8888/Mono1), clipping, and built-in bitmap font renderer."

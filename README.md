@@ -22,7 +22,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.1.4"
+"lin-community/draw2d" = "0.1.5"
 ```
 
 ```bash
