@@ -1,0 +1,118 @@
+// --- `@NoGC` Clipping Rectangle & Geometry Helpers ---
+
+/// Axis-aligned integer clipping rectangle `[x, x + w) x [y, y + h)`.
+pub struct ClipRect {
+	pub x: I64 = 0
+	pub y: I64 = 0
+	pub w: I64 = 0
+	pub h: I64 = 0
+}
+
+def ClipRect {
+	@NoGC
+	pub fun New(x: I64, y: I64, w: I64, h: I64) -> ClipRect {
+		ClipRect{
+			x: x
+			y: y
+			w: if w > 0 { w } else { 0 }
+			h: if h > 0 { h } else { 0 }
+		}
+	}
+
+	@NoGC
+	pub fun IsEmpty(self) -> Bool {
+		self.w <= 0 || self.h <= 0
+	}
+
+	@NoGC
+	pub fun Right(self) -> I64 {
+		if self.w <= 0 {
+			self.x
+		} else {
+			self.x + self.w
+		}
+	}
+
+	@NoGC
+	pub fun Bottom(self) -> I64 {
+		if self.h <= 0 {
+			self.y
+		} else {
+			self.y + self.h
+		}
+	}
+
+	/// Returns `true` if pixel `(px, py)` lies inside `[x, x + w) x [y, y + h)`.
+	@NoGC
+	pub fun Contains(self, px: I64, py: I64) -> Bool {
+		if self.w <= 0 || self.h <= 0 { return false }
+		px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+	}
+
+	/// Returns `true` if non-empty `other` is completely contained inside `self`.
+	@NoGC
+	pub fun ContainsRect(self, other: ClipRect) -> Bool {
+		if other.IsEmpty() { return true }
+		if self.IsEmpty() { return false }
+		other.x >= self.x && other.y >= self.y && other.x + other.w <= self.x + self.w && other.y + other.h <= self.y + self.h
+	}
+
+	/// Returns the intersection of `self` and `other` (an empty `ClipRect` if disjoint).
+	@NoGC
+	pub fun Intersect(self, other: ClipRect) -> ClipRect {
+		if self.IsEmpty() || other.IsEmpty() {
+			return ClipRect{
+				x: 0
+				y: 0
+				w: 0
+				h: 0
+			}
+		}
+		let x0 = MaxI64(self.x, other.x)
+		let y0 = MaxI64(self.y, other.y)
+		let x1 = MinI64(self.x + self.w, other.x + other.w)
+		let y1 = MinI64(self.y + self.h, other.y + other.h)
+		if x1 <= x0 || y1 <= y0 {
+			return ClipRect{
+				x: x0
+				y: y0
+				w: 0
+				h: 0
+			}
+		}
+		ClipRect{
+			x: x0
+			y: y0
+			w: x1 - x0
+			h: y1 - y0
+		}
+	}
+}
+
+@NoGC
+fun ComputeValidHeight(bufLen: I64, width: I64, height: I64, stride: I64) -> I64 {
+	if bufLen <= 0 || width <= 0 || height <= 0 || stride < width || bufLen < width {
+		return 0
+	}
+	let maxRows = (bufLen - width) / stride + 1
+	MinI64(height, maxRows)
+}
+
+@NoGC
+fun ClampCornerRadius(w: I64, h: I64, r: I64) -> I64 {
+	if r <= 0 || w <= 2 || h <= 2 { return 0 }
+	let maxR = MinI64((w - 1) / 2, (h - 1) / 2)
+	MinI64(r, maxR)
+}
+
+@NoGC
+fun TrivialRejectLine(clip: ClipRect, x0: I64, y0: I64, x1: I64, y1: I64) -> Bool {
+	if clip.IsEmpty() { return true }
+	let right = clip.x + clip.w
+	let bottom = clip.y + clip.h
+	if x0 < clip.x && x1 < clip.x { return true }
+	if x0 >= right && x1 >= right { return true }
+	if y0 < clip.y && y1 < clip.y { return true }
+	if y0 >= bottom && y1 >= bottom { return true }
+	false
+}

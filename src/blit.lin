@@ -1,0 +1,448 @@
+// --- `@NoGC` Blitting, Alpha Mask Glyph Blending & Scaled Blit ---
+
+def Surface565 {
+	/// Copies `src` onto `self` with top-left at `(dstX, dstY)` (clipping both source and destination, overlap-safe).
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: Surface565) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	/// Copies sub-rectangle `srcRect` from `src` onto `self` at `(dstX, dstY)`.
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: Surface565, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+			let sBase = (sY0 + ry) * src.stride + sX0
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+				unsafe {
+					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Copies `src` onto `self` at `(dstX, dstY)`, skipping pixels equal to `transparentKey`.
+	@NoGC
+	pub fun BlitKeyed(var self, dstX: I64, dstY: I64, src: Surface565, transparentKey: U16) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, src.width, src.height))
+		if dstArea.IsEmpty() { return }
+		let sX0 = dstArea.x - dstX
+		let sY0 = dstArea.y - dstY
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		var r = 0
+		for r < dstArea.h {
+			let dBase = (dstArea.y + r) * self.stride + dstArea.x
+			let sBase = (sY0 + r) * src.stride + sX0
+			var c = 0
+			for c < dstArea.w {
+				// SAFETY: `sBase + c` lies within validated `src` bounds.
+				let px = unsafe { srcPtr[sBase + c] }
+				if px != transparentKey {
+					// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+					unsafe {
+						dstPtr[dBase + c] = px
+					}
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+}
+
+def SurfaceMono {
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: SurfaceMono) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceMono, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				let v = src.GetPixel(sX0 + cx, sY0 + ry)
+				self.WritePixelUnchecked(dstArea.x + cx, dstArea.y + ry, v)
+				c += 1
+			}
+			r += 1
+		}
+	}
+}
+
+@NoGC
+fun BilinearSampleRgba(srcPtr: *U32, srcStride: I64, x0: I64, y0: I64, x1: I64, y1: I64, wx: I64, wy: I64) -> U32 {
+	// SAFETY: caller clamps `x0, x1` to `[0, src.width - 1]` and `y0, y1` to `[0, src.height - 1]`.
+	let p00 = unsafe { srcPtr[y0 * srcStride + x0] }
+	// SAFETY: same validated source bounds.
+	let p10 = unsafe { srcPtr[y0 * srcStride + x1] }
+	// SAFETY: same validated source bounds.
+	let p01 = unsafe { srcPtr[y1 * srcStride + x0] }
+	// SAFETY: same validated source bounds.
+	let p11 = unsafe { srcPtr[y1 * srcStride + x1] }
+
+	let ix = 256 - wx
+	let iy = 256 - wy
+	let w00 = ix * iy
+	let w10 = wx * iy
+	let w01 = ix * wy
+	let w11 = wx * wy
+
+	let a00 = RgbaToA(p00) as I64
+	let a10 = RgbaToA(p10) as I64
+	let a01 = RgbaToA(p01) as I64
+	let a11 = RgbaToA(p11) as I64
+	if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
+		let r = RgbaToR(p00) as I64 * w00 + RgbaToR(p10) as I64 * w10 + RgbaToR(p01) as I64 * w01 + RgbaToR(p11) as I64 * w11 + 32768 >> 16
+		let g = RgbaToG(p00) as I64 * w00 + RgbaToG(p10) as I64 * w10 + RgbaToG(p01) as I64 * w01 + RgbaToG(p11) as I64 * w11 + 32768 >> 16
+		let b = RgbaToB(p00) as I64 * w00 + RgbaToB(p10) as I64 * w10 + RgbaToB(p01) as I64 * w01 + RgbaToB(p11) as I64 * w11 + 32768 >> 16
+		return Rgba(r, g, b, 255)
+	}
+	let wa00 = w00 * a00
+	let wa10 = w10 * a10
+	let wa01 = w01 * a01
+	let wa11 = w11 * a11
+	let waSum = wa00 + wa10 + wa01 + wa11
+	if waSum <= 0 { return 0u32 }
+	let half = waSum >> 1
+	let r = (RgbaToR(p00) as I64 * wa00 + RgbaToR(p10) as I64 * wa10 + RgbaToR(p01) as I64 * wa01 + RgbaToR(p11) as I64 * wa11 + half) / waSum
+	let g = (RgbaToG(p00) as I64 * wa00 + RgbaToG(p10) as I64 * wa10 + RgbaToG(p01) as I64 * wa01 + RgbaToG(p11) as I64 * wa11 + half) / waSum
+	let b = (RgbaToB(p00) as I64 * wa00 + RgbaToB(p10) as I64 * wa10 + RgbaToB(p01) as I64 * wa01 + RgbaToB(p11) as I64 * wa11 + half) / waSum
+	let a = waSum + 32768 >> 16
+	Rgba(r, g, b, a)
+}
+
+def SurfaceRgba {
+	@NoGC
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: SurfaceRgba) {
+		self.BlitRegion(dstX, dstY, src, src.Bounds())
+	}
+
+	@NoGC
+	pub fun BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceRgba, srcRect: ClipRect) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let validSrc = src.Bounds().Intersect(srcRect)
+		if validSrc.IsEmpty() { return }
+		let shiftX = validSrc.x - srcRect.x
+		let shiftY = validSrc.y - srcRect.y
+		let effDstX = dstX + shiftX
+		let effDstY = dstY + shiftY
+		let dstArea = self.clip.Intersect(ClipRect.New(effDstX, effDstY, validSrc.w, validSrc.h))
+		if dstArea.IsEmpty() { return }
+		let sX0 = validSrc.x + (dstArea.x - effDstX)
+		let sY0 = validSrc.y + (dstArea.y - effDstY)
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let revY = dstArea.y > sY0
+		let revX = dstArea.x > sX0
+		var r = 0
+		for r < copyH {
+			let ry = if revY { copyH - 1 - r } else { r }
+			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+			let sBase = (sY0 + ry) * src.stride + sX0
+			var c = 0
+			for c < copyW {
+				let cx = if revX { copyW - 1 - c } else { c }
+				// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+				unsafe {
+					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Alpha-blends `src` onto `self` at `(dstX, dstY)` using `AlphaBlendRgba`.
+	@NoGC
+	pub fun BlitAlpha(var self, dstX: I64, dstY: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || src.width <= 0 || src.height <= 0 { return }
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, src.width, src.height))
+		if dstArea.IsEmpty() { return }
+		let sX0 = dstArea.x - dstX
+		let sY0 = dstArea.y - dstY
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		var r = 0
+		for r < dstArea.h {
+			let dBase = (dstArea.y + r) * self.stride + dstArea.x
+			let sBase = (sY0 + r) * src.stride + sX0
+			var c = 0
+			for c < dstArea.w {
+				// SAFETY: `sBase + c` lies within validated `src` bounds.
+				let sp = unsafe { srcPtr[sBase + c] }
+				// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+				let dp = unsafe { dstPtr[dBase + c] }
+				// SAFETY: same validated destination index.
+				unsafe {
+					dstPtr[dBase + c] = AlphaBlendRgba(dp, sp)
+				}
+				c += 1
+			}
+			r += 1
+		}
+	}
+
+	/// Blends a tightly packed 8-bit grayscale alpha mask (`stride == w`) using `color`.
+	@NoGC
+	pub fun BlitAlphaMask(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, color: U32) {
+		self.BlitAlphaMaskStride(x, y, mask, w, h, w, color)
+	}
+
+	/// Blends an 8-bit grayscale coverage mask with row `stride` (`stride >= w`) onto `self` using `color`.
+	/// Effective alpha uses exact integer rounding: `(RgbaToA(color) * coverage + 127) / 255`.
+	@NoGC
+	pub fun BlitAlphaMaskStride(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, stride: I64, color: U32) {
+		if self.clip.IsEmpty() || w <= 0 || h <= 0 || stride < w || mask.IsEmpty() {
+			return
+		}
+		let maskLen = mask.Len()
+		if maskLen < w || h - 1 > (maskLen - w) / stride { return }
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let dstArea = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if dstArea.IsEmpty() { return }
+		let mX0 = dstArea.x - x
+		let mY0 = dstArea.y - y
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let dstPtr = self.buf.AsPtr()
+		fixed (mask) {
+			// SAFETY: `mask` is pinned by `fixed` and non-empty for the duration of this block.
+			let maskPtr = unsafe { mask.AsPtr() }
+			var r = 0
+			for r < dstArea.h {
+				let dBase = (dstArea.y + r) * self.stride + dstArea.x
+				let mBase = (mY0 + r) * stride + mX0
+				var c = 0
+				for c < dstArea.w {
+					// SAFETY: `maskLen >= (h - 1) * stride + w` and `0 <= mY0 + r < h`, `0 <= mX0 + c < w`.
+					let cov = unsafe { maskPtr[mBase + c] } as I64
+					if cov > 0 {
+						let effAlpha = (baseA * cov + 127) / 255
+						if effAlpha >= 255 {
+							// SAFETY: `dBase + c` lies inside clipped destination bounds.
+							unsafe {
+								dstPtr[dBase + c] = color
+							}
+						} else if effAlpha > 0 {
+							let src = Rgba(cr, cg, cb, effAlpha)
+							// SAFETY: `dBase + c` lies inside clipped destination bounds.
+							let dst = unsafe { dstPtr[dBase + c] }
+							// SAFETY: same validated destination index.
+							unsafe {
+								dstPtr[dBase + c] = AlphaBlendRgba(dst, src)
+							}
+						}
+					}
+					c += 1
+				}
+				r += 1
+			}
+		}
+	}
+
+	/// Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using sharp nearest-neighbor sampling.
+	@NoGC
+	pub fun BlitScaledNearest(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || dstW <= 0 || dstH <= 0 || src.width <= 0 || src.height <= 0 {
+			return
+		}
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, dstW, dstH))
+		if dstArea.IsEmpty() { return }
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let sw = src.width
+		let sh = src.height
+
+		if dstW % sw == 0 && dstH % sh == 0 {
+			let scaleX = dstW / sw
+			let scaleY = dstH / sh
+			let dstEndX = dstArea.x + dstArea.w
+			let dstEndY = dstArea.y + dstArea.h
+			if scaleX == 2 && scaleY == 2 && (dstArea.x - dstX) % 2 == 0 {
+				var dy = dstArea.y
+				for dy < dstEndY {
+					let sy = dy - dstY >> 1
+					let sBase = sy * src.stride
+					let dBase = dy * self.stride
+					var sx = dstArea.x - dstX >> 1
+					var dx = dstArea.x
+					let end2 = dstEndX - 1
+					for dx < end2 {
+						// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+						let px = unsafe { srcPtr[sBase + sx] }
+						// SAFETY: `dx` and `dx + 1` lie inside clipped `dstArea`.
+						unsafe {
+							dstPtr[dBase + dx] = px
+							dstPtr[dBase + dx + 1] = px
+						}
+						sx += 1
+						dx += 2
+					}
+					if dx < dstEndX {
+						// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+						let px = unsafe { srcPtr[sBase + sx] }
+						// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+						unsafe {
+							dstPtr[dBase + dx] = px
+						}
+					}
+					dy += 1
+				}
+				return
+			}
+			var dy = dstArea.y
+			for dy < dstEndY {
+				let sy = (dy - dstY) / scaleY
+				let sBase = sy * src.stride
+				let dBase = dy * self.stride
+				var dx = dstArea.x
+				for dx < dstEndX {
+					let relX = dx - dstX
+					let sx = relX / scaleX
+					let runLeft = scaleX - relX % scaleX
+					let runEnd = MinI64(dx + runLeft, dstEndX)
+					// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+					let px = unsafe { srcPtr[sBase + sx] }
+					for dx < runEnd {
+						// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+						unsafe {
+							dstPtr[dBase + dx] = px
+						}
+						dx += 1
+					}
+				}
+				dy += 1
+			}
+			return
+		}
+
+		let dstEndX = dstArea.x + dstArea.w
+		let dstEndY = dstArea.y + dstArea.h
+		var dy = dstArea.y
+		for dy < dstEndY {
+			let sy = MinI64((dy - dstY) * sh / dstH, sh - 1)
+			let sBase = sy * src.stride
+			let dBase = dy * self.stride
+			var dx = dstArea.x
+			for dx < dstEndX {
+				let sx = MinI64((dx - dstX) * sw / dstW, sw - 1)
+				// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+				let px = unsafe { srcPtr[sBase + sx] }
+				// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+				unsafe {
+					dstPtr[dBase + dx] = px
+				}
+				dx += 1
+			}
+			dy += 1
+		}
+	}
+
+	/// Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using bilinear filtering.
+	@NoGC
+	pub fun BlitScaledBilinear(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || dstW <= 0 || dstH <= 0 || src.width <= 0 || src.height <= 0 {
+			return
+		}
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, dstW, dstH))
+		if dstArea.IsEmpty() { return }
+		let sw = src.width
+		let sh = src.height
+		if sw == 1 && sh == 1 {
+			let fill = src.GetPixel(0, 0)
+			self.FillRect(dstArea.x, dstArea.y, dstArea.w, dstArea.h, fill)
+			return
+		}
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let maxSx = (sw - 1) as F64
+		let maxSy = (sh - 1) as F64
+		let scaleX = sw as F64 / dstW as F64
+		let scaleY = sh as F64 / dstH as F64
+		let dstEndX = dstArea.x + dstArea.w
+		let dstEndY = dstArea.y + dstArea.h
+
+		var dy = dstArea.y
+		for dy < dstEndY {
+			var fy = ((dy - dstY) as F64 + 0.5) * scaleY - 0.5
+			if fy < 0.0 {
+				fy = 0.0
+			} else if fy > maxSy {
+				fy = maxSy
+			}
+			let y0 = fy as I64
+			let y1 = MinI64(y0 + 1, sh - 1)
+			let wy = ClampI64(((fy - y0 as F64) * 256.0 + 0.5) as I64, 0, 256)
+			let dBase = dy * self.stride
+			var dx = dstArea.x
+			for dx < dstEndX {
+				var fx = ((dx - dstX) as F64 + 0.5) * scaleX - 0.5
+				if fx < 0.0 {
+					fx = 0.0
+				} else if fx > maxSx {
+					fx = maxSx
+				}
+				let x0 = fx as I64
+				let x1 = MinI64(x0 + 1, sw - 1)
+				let wx = ClampI64(((fx - x0 as F64) * 256.0 + 0.5) as I64, 0, 256)
+				let px = BilinearSampleRgba(srcPtr, src.stride, x0, y0, x1, y1, wx, wy)
+				// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+				unsafe {
+					dstPtr[dBase + dx] = px
+				}
+				dx += 1
+			}
+			dy += 1
+		}
+	}
+}

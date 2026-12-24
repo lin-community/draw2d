@@ -1,0 +1,487 @@
+// --- `@NoGC` SDF Anti-Aliased Vector Primitives (`SurfaceRgba`) ---
+
+import core.math
+
+def SurfaceRgba {
+	/// Draws an anti-aliased thick line segment using a capsule SDF (`RGBA8888` straight-alpha).
+	/// Degenerate zero-length segments render as a filled circle of radius `thickness * 0.5`.
+	@NoGC
+	pub fun DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) || !math.IsFinite(y1) || !math.IsFinite(thickness) {
+			return
+		}
+		if thickness <= 0.0 { return }
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let halfThick = thickness * 0.5
+		let vx = x1 - x0
+		let vy = y1 - y0
+		let lenSq = vx * vx + vy * vy
+		if lenSq <= 1e-12 {
+			self.FillCircleAA(x0, y0, halfThick, color)
+			return
+		}
+
+		let pad = halfThick + 1.0
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minX = ClampCoordLo(MinF64(x0, x1) - pad, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(MaxF64(x0, x1) + pad, self.clip.x - 1, clipX1)
+		let minY = ClampCoordLo(MinF64(y0, y1) - pad, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(MaxF64(y0, y1) + pad, self.clip.y - 1, clipY1)
+		if minX > maxX || minY > maxY { return }
+
+		let invLenSq = 1.0 / lenSq
+		let outer = halfThick + 0.5
+		let outerSq = outer * outer
+		let inner = MaxF64(0.0, halfThick - 0.5)
+		let innerSq = inner * inner
+		let r = RgbaToR(color) as I64
+		let g = RgbaToG(color) as I64
+		let b = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		var py = minY
+		for py <= maxY {
+			let pcy = py as F64 + 0.5 - y0
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				let pcx = px as F64 + 0.5 - x0
+				let t = ClampF64((pcx * vx + pcy * vy) * invLenSq, 0.0, 1.0)
+				let dx = pcx - t * vx
+				let dy = pcy - t * vy
+				let distSq = dx * dx + dy * dy
+				if distSq < outerSq {
+					let idx = rowBase + px
+					if inner > 0.0 && distSq <= innerSq {
+						if baseA >= 255 {
+							// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
+							unsafe {
+								ptr[idx] = color
+							}
+						} else {
+							// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
+							let dst = unsafe { ptr[idx] }
+							// SAFETY: same validated index `idx`.
+							unsafe {
+								ptr[idx] = AlphaBlendRgba(dst, color)
+							}
+						}
+					} else {
+						let sdf = math.Sqrt(distSq) - halfThick
+						BlendCovUnchecked(ptr, idx, color, r, g, b, baseAF, sdf)
+					}
+				}
+				px += 1
+			}
+			py += 1
+		}
+	}
+
+	/// Draws an anti-aliased filled circle using a circle SDF (`RGBA8888` straight-alpha).
+	@NoGC
+	pub fun FillCircleAA(var self, cx: F64, cy: F64, r: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(cx) || !math.IsFinite(cy) || !math.IsFinite(r) || r <= 0.0 {
+			return
+		}
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let outerR = r + 0.5
+		let innerR = MaxF64(0.0, r - 0.5)
+		let outerR2 = outerR * outerR
+		let innerR2 = innerR * innerR
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minY = ClampCoordLo(cy - outerR - 0.5, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(cy + outerR + 0.5, self.clip.y - 1, clipY1)
+		let minX = ClampCoordLo(cx - outerR - 0.5, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(cx + outerR + 0.5, self.clip.x - 1, clipX1)
+		if minX > maxX || minY > maxY { return }
+
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		var py = minY
+		for py <= maxY {
+			let dy = py as F64 + 0.5 - cy
+			let dy2 = dy * dy
+			if dy2 < outerR2 {
+				let outerHalf = math.Sqrt(outerR2 - dy2)
+				let rowX0 = ClampCoordLo(cx - outerHalf - 0.5, minX, maxX + 1)
+				let rowX1 = ClampCoordHi(cx + outerHalf + 0.5, minX - 1, maxX)
+				let rowBase = py * self.stride
+				if innerR > 0.0 && dy2 < innerR2 {
+					let innerHalf = math.Sqrt(innerR2 - dy2)
+					let solidX0 = MaxI64(minX, ClampCoordHi(cx - innerHalf - 0.5, minX, maxX + 1))
+					let solidX1Excl = MinI64(maxX + 1, ClampCoordLo(cx + innerHalf + 0.5, minX, maxX + 1))
+					// Left AA fringe
+					var px = rowX0
+					let leftEnd = MinI64(solidX0, rowX1 + 1)
+					for px < leftEnd {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = math.Sqrt(dx * dx + dy2) - r
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+					// Solid interior span (no Sqrt)
+					if solidX0 < solidX1Excl {
+						WriteSolidSpanUnchecked(ptr, rowBase, solidX0, solidX1Excl, color, baseA)
+						px = solidX1Excl
+					}
+					// Right AA fringe
+					for px <= rowX1 {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = math.Sqrt(dx * dx + dy2) - r
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+				} else {
+					var px = rowX0
+					for px <= rowX1 {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = math.Sqrt(dx * dx + dy2) - r
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+				}
+			}
+			py += 1
+		}
+	}
+
+	/// Draws an anti-aliased circle outline using a ring SDF (`abs(dist - r) - thickness * 0.5`).
+	@NoGC
+	pub fun StrokeCircleAA(var self, cx: F64, cy: F64, r: F64, thickness: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(cx) || !math.IsFinite(cy) || !math.IsFinite(r) || !math.IsFinite(thickness) {
+			return
+		}
+		if r <= 0.0 || thickness <= 0.0 { return }
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let halfThick = thickness * 0.5
+		let outerR = r + halfThick + 0.5
+		let innerR = MaxF64(0.0, r - halfThick - 0.5)
+		let outerR2 = outerR * outerR
+		let innerR2 = innerR * innerR
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minY = ClampCoordLo(cy - outerR - 0.5, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(cy + outerR + 0.5, self.clip.y - 1, clipY1)
+		let minX = ClampCoordLo(cx - outerR - 0.5, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(cx + outerR + 0.5, self.clip.x - 1, clipX1)
+		if minX > maxX || minY > maxY { return }
+
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		var py = minY
+		for py <= maxY {
+			let dy = py as F64 + 0.5 - cy
+			let dy2 = dy * dy
+			if dy2 < outerR2 {
+				let outerHalf = math.Sqrt(outerR2 - dy2)
+				let rowX0 = ClampCoordLo(cx - outerHalf - 0.5, minX, maxX + 1)
+				let rowX1 = ClampCoordHi(cx + outerHalf + 0.5, minX - 1, maxX)
+				let rowBase = py * self.stride
+				if innerR > 0.0 && dy2 < innerR2 {
+					let innerHalf = math.Sqrt(innerR2 - dy2)
+					let skipX0 = ClampCoordHi(cx - innerHalf - 0.5, minX, maxX + 1)
+					let skipX1 = ClampCoordLo(cx + innerHalf + 0.5, minX, maxX + 1)
+					var px = rowX0
+					let leftEnd = MinI64(skipX0, rowX1 + 1)
+					for px < leftEnd {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = AbsF64(math.Sqrt(dx * dx + dy2) - r) - halfThick
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+					px = MaxI64(rowX0, skipX1)
+					for px <= rowX1 {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = AbsF64(math.Sqrt(dx * dx + dy2) - r) - halfThick
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+				} else {
+					var px = rowX0
+					for px <= rowX1 {
+						let dx = px as F64 + 0.5 - cx
+						let sdf = AbsF64(math.Sqrt(dx * dx + dy2) - r) - halfThick
+						BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						px += 1
+					}
+				}
+			}
+			py += 1
+		}
+	}
+
+	/// Draws an anti-aliased filled rounded rectangle using a rounded-box SDF (`RGBA8888` straight-alpha).
+	/// Uses fast direct span fills for the flat interior and evaluates `core.math.Sqrt` only at corners.
+	@NoGC
+	pub fun FillRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(x) || !math.IsFinite(y) || !math.IsFinite(w) || !math.IsFinite(h) || !math.IsFinite(r) {
+			return
+		}
+		if w <= 0.0 || h <= 0.0 || r < 0.0 { return }
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let halfW = w * 0.5
+		let halfH = h * 0.5
+		let cx = x + halfW
+		let cy = y + halfH
+		let rad = ClampF64(r, 0.0, MinF64(halfW, halfH))
+		let bx = halfW - rad
+		let by = halfH - rad
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minX = ClampCoordLo(x - 1.0, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(x + w + 1.0, self.clip.x - 1, clipX1)
+		let minY = ClampCoordLo(y - 1.0, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(y + h + 1.0, self.clip.y - 1, clipY1)
+		if minX > maxX || minY > maxY { return }
+
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		let innerLeft = ClampCoordHi(x + rad, minX, maxX + 1)
+		let innerRightExcl = ClampCoordLo(x + w - rad, minX, maxX + 1)
+		let solidLeft = ClampCoordHi(x + 0.5, minX, maxX + 1)
+		let solidRightExcl = ClampCoordLo(x + w - 0.5, minX, maxX + 1)
+		let outerR = rad + 0.5
+		let innerR = MaxF64(0.0, rad - 0.5)
+		let outerR2 = outerR * outerR
+		let innerR2 = innerR * innerR
+
+		var py = minY
+		for py <= maxY {
+			let qy = AbsF64(py as F64 + 0.5 - cy) - by
+			let rowBase = py * self.stride
+			if qy <= 0.0 {
+				var px = minX
+				let leftEnd = MinI64(solidLeft, maxX + 1)
+				for px < leftEnd {
+					let qx = AbsF64(px as F64 + 0.5 - cx) - bx
+					BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, qx - rad)
+					px += 1
+				}
+				if solidLeft < solidRightExcl {
+					WriteSolidSpanUnchecked(ptr, rowBase, solidLeft, solidRightExcl, color, baseA)
+					px = solidRightExcl
+				}
+				for px <= maxX {
+					let qx = AbsF64(px as F64 + 0.5 - cx) - bx
+					BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, qx - rad)
+					px += 1
+				}
+			} else {
+				let qy2 = qy * qy
+				let edgeSdf = qy - rad
+				if qy2 < outerR2 {
+					var px = minX
+					let leftEnd = MinI64(innerLeft, maxX + 1)
+					for px < leftEnd {
+						let qx = AbsF64(px as F64 + 0.5 - cx) - bx
+						FillCornerPx(ptr, rowBase, px, qx, qy2, edgeSdf, rad, innerR, innerR2, outerR2, color, cr, cg, cb, baseA, baseAF)
+						px += 1
+					}
+					if innerLeft < innerRightExcl {
+						if edgeSdf <= -0.5 {
+							WriteSolidSpanUnchecked(ptr, rowBase, innerLeft, innerRightExcl, color, baseA)
+						} else if edgeSdf < 0.5 {
+							let cov = ClampF64(0.5 - edgeSdf, 0.0, 1.0)
+							let effAlpha = (baseAF * cov + 0.5) as I64
+							if effAlpha > 0 {
+								let spanCol = if effAlpha >= 255 { color } else { Rgba(cr, cg, cb, effAlpha) }
+								WriteSolidSpanUnchecked(ptr, rowBase, innerLeft, innerRightExcl, spanCol, effAlpha)
+							}
+						}
+					}
+					px = MaxI64(minX, innerRightExcl)
+					for px <= maxX {
+						let qx = AbsF64(px as F64 + 0.5 - cx) - bx
+						FillCornerPx(ptr, rowBase, px, qx, qy2, edgeSdf, rad, innerR, innerR2, outerR2, color, cr, cg, cb, baseA, baseAF)
+						px += 1
+					}
+				}
+			}
+			py += 1
+		}
+	}
+
+	/// Draws an anti-aliased rounded rectangle outline using a ring rounded-box SDF.
+	@NoGC
+	pub fun StrokeRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, thickness: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(x) || !math.IsFinite(y) || !math.IsFinite(w) || !math.IsFinite(h) || !math.IsFinite(r) || !math.IsFinite(thickness) {
+			return
+		}
+		if w <= 0.0 || h <= 0.0 || r < 0.0 || thickness <= 0.0 { return }
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let halfThick = thickness * 0.5
+		let pad = halfThick + 1.0
+		let halfW = w * 0.5
+		let halfH = h * 0.5
+		let cx = x + halfW
+		let cy = y + halfH
+		let rad = ClampF64(r, 0.0, MinF64(halfW, halfH))
+		let bx = halfW - rad
+		let by = halfH - rad
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minX = ClampCoordLo(x - pad, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(x + w + pad, self.clip.x - 1, clipX1)
+		let minY = ClampCoordLo(y - pad, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(y + h + pad, self.clip.y - 1, clipY1)
+		if minX > maxX || minY > maxY { return }
+
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		let holeLeft = ClampCoordHi(x + pad, minX, maxX + 1)
+		let holeRight = ClampCoordLo(x + w - pad, minX, maxX + 1)
+		let holeTop = y + pad
+		let holeBottom = y + h - pad
+		let innerCornerR = MaxF64(0.0, rad - halfThick - 0.5)
+		let outerCornerR = rad + halfThick + 0.5
+		let innerCornerR2 = innerCornerR * innerCornerR
+		let outerCornerR2 = outerCornerR * outerCornerR
+		let solidInnerR = MaxF64(0.0, rad - halfThick + 0.5)
+		let solidOuterR = MaxF64(0.0, rad + halfThick - 0.5)
+		let solidInnerR2 = solidInnerR * solidInnerR
+		let solidOuterR2 = solidOuterR * solidOuterR
+		let hasSolidBand = halfThick >= 0.5
+
+		var py = minY
+		for py <= maxY {
+			let pcy = py as F64 + 0.5
+			let qy = AbsF64(pcy - cy) - by
+			let qy2 = qy * qy
+			let inHoleY = pcy > holeTop && pcy < holeBottom && holeLeft < holeRight
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				if inHoleY && px == holeLeft {
+					px = holeRight
+					if px > maxX { break }
+				}
+				let qx = AbsF64(px as F64 + 0.5 - cx) - bx
+				if qx > 0.0 && qy > 0.0 {
+					let d2 = qx * qx + qy2
+					if d2 < outerCornerR2 && d2 > innerCornerR2 {
+						if hasSolidBand && d2 <= solidOuterR2 && d2 >= solidInnerR2 {
+							WriteSolidSpanUnchecked(ptr, rowBase, px, px + 1, color, baseA)
+						} else {
+							let sdf = AbsF64(math.Sqrt(d2) - rad) - halfThick
+							BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+						}
+					}
+				} else {
+					let sdf = AbsF64(MaxF64(qx, qy) - rad) - halfThick
+					BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, sdf)
+				}
+				px += 1
+			}
+			py += 1
+		}
+	}
+
+	/// Draws an anti-aliased filled triangle using normalized half-space signed edge distances.
+	@NoGC
+	pub fun FillTriangleAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, x2: F64, y2: F64, color: U32) {
+		if self.clip.IsEmpty() { return }
+		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) || !math.IsFinite(y1) || !math.IsFinite(x2) || !math.IsFinite(y2) {
+			return
+		}
+		let baseA = RgbaToA(color) as I64
+		if baseA <= 0 { return }
+
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if AbsF64(area) <= 1e-12 { return }
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0.0 { x1 } else { x2 }
+		let by = if area > 0.0 { y1 } else { y2 }
+		let cx = if area > 0.0 { x2 } else { x1 }
+		let cy = if area > 0.0 { y2 } else { y1 }
+
+		let e01x = bx - ax
+		let e01y = by - ay
+		let e12x = cx - bx
+		let e12y = cy - by
+		let e20x = ax - cx
+		let e20y = ay - cy
+		let l01 = math.Sqrt(e01x * e01x + e01y * e01y)
+		let l12 = math.Sqrt(e12x * e12x + e12y * e12y)
+		let l20 = math.Sqrt(e20x * e20x + e20y * e20y)
+		if l01 <= 1e-12 || l12 <= 1e-12 || l20 <= 1e-12 { return }
+
+		// Inward unit normals for CCW winding (area > 0 in Y-down coordinates): n = (-ey, ex) / len.
+		let n01x = -e01y / l01
+		let n01y = e01x / l01
+		let n12x = -e12y / l12
+		let n12y = e12x / l12
+		let n20x = -e20y / l20
+		let n20y = e20x / l20
+
+		let clipX1 = self.clip.x + self.clip.w - 1
+		let clipY1 = self.clip.y + self.clip.h - 1
+		let minX = ClampCoordLo(MinF64(ax, MinF64(bx, cx)) - 1.0, self.clip.x, clipX1 + 1)
+		let maxX = ClampCoordHi(MaxF64(ax, MaxF64(bx, cx)) + 1.0, self.clip.x - 1, clipX1)
+		let minY = ClampCoordLo(MinF64(ay, MinF64(by, cy)) - 1.0, self.clip.y, clipY1 + 1)
+		let maxY = ClampCoordHi(MaxF64(ay, MaxF64(by, cy)) + 1.0, self.clip.y - 1, clipY1)
+		if minX > maxX || minY > maxY { return }
+
+		let cr = RgbaToR(color) as I64
+		let cg = RgbaToG(color) as I64
+		let cb = RgbaToB(color) as I64
+		let baseAF = baseA as F64
+		let ptr = self.buf.AsPtr()
+
+		var py = minY
+		for py <= maxY {
+			let pcy = py as F64 + 0.5
+			let pcx0 = minX as F64 + 0.5
+			var d01 = (pcx0 - ax) * n01x + (pcy - ay) * n01y
+			var d12 = (pcx0 - bx) * n12x + (pcy - by) * n12y
+			var d20 = (pcx0 - cx) * n20x + (pcy - cy) * n20y
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				let minDist = MinF64(d01, MinF64(d12, d20))
+				if minDist > -0.5 {
+					BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, -minDist)
+				}
+				d01 += n01x
+				d12 += n12x
+				d20 += n20x
+				px += 1
+			}
+			py += 1
+		}
+	}
+}

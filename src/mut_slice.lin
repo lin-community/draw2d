@@ -1,0 +1,77 @@
+// --- `@NoGC` Mutable Contiguous Buffer View ---
+
+/// Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or `fixed` `List[T]`).
+pub struct MutSlice[T] {
+	ptr: *T
+	len: I64
+}
+
+def[T] MutSlice[T] {
+	/// Wraps `len` elements starting at `ptr` into a `MutSlice[T]`.
+	// SAFETY: caller must guarantee `ptr` is valid for reads/writes of `len` elements (when `len > 0`) for the lifetime of this slice.
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *T, len: I64) -> MutSlice[T] {
+		MutSlice[T]{ ptr: ptr; len: if len > 0 { len } else { 0 } }
+	}
+
+	@NoGC
+	pub fun Empty() -> MutSlice[T] {
+		MutSlice[T]{ ptr: 0 as *T; len: 0 }
+	}
+
+	@NoGC
+	pub fun Len(self) -> I64 {
+		self.len
+	}
+
+	@NoGC
+	pub fun IsEmpty(self) -> Bool {
+		self.len <= 0
+	}
+
+	@NoGC
+	pub fun AsPtr(self) -> *T {
+		self.ptr
+	}
+
+	@NoGC
+	pub fun Get(self, idx: I64) -> ?T {
+		if idx < 0 || idx >= self.len { return Option[T].None }
+		// SAFETY: `0 <= idx < self.len`, so `self.ptr[idx]` is within the slice bounds.
+		let v = unsafe { self.ptr[idx] }
+		Option[T].Some(v)
+	}
+
+	@NoGC
+	pub fun Set(var self, idx: I64, val: T) -> Bool {
+		if idx < 0 || idx >= self.len { return false }
+		// SAFETY: `0 <= idx < self.len`, so `self.ptr[idx]` is within the slice bounds.
+		unsafe {
+			self.ptr[idx] = val
+		}
+		true
+	}
+
+	@NoGC
+	pub fun Fill(var self, val: T) {
+		var i = 0
+		for i < self.len {
+			// SAFETY: loop invariant `0 <= i < self.len` keeps `self.ptr[i]` within bounds.
+			unsafe {
+				self.ptr[i] = val
+			}
+			i += 1
+		}
+	}
+
+	/// Returns a clamped sub-slice view `[start, end)` sharing the same backing memory.
+	@NoGC
+	pub fun Sub(self, start: I64, end: I64) -> MutSlice[T] {
+		if self.len <= 0 { return MutSlice[T].Empty() }
+		let s = ClampI64(start, 0, self.len)
+		let e = ClampI64(end, s, self.len)
+		if e <= s { return MutSlice[T].Empty() }
+		// SAFETY: `0 <= s < e <= self.len`, so `self.ptr + s` stays inside the allocation with `e - s` valid elements.
+		MutSlice[T]{ ptr: unsafe { self.ptr + s }; len: e - s }
+	}
+}

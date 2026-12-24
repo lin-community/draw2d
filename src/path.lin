@@ -1,0 +1,107 @@
+// --- Reusable 2D Path Builder ---
+
+/// Reusable integer 2D path point buffer storing interleaved `(x, y)` coordinates.
+/// Reuse via `Clear()` to avoid per-frame point list allocations.
+pub struct PathBuilder {
+	points: List[I64]
+}
+
+def PathBuilder {
+	/// Creates an empty `PathBuilder` with preallocated point capacity for reuse across frames.
+	pub fun New() -> PathBuilder {
+		PathBuilder{ points: List[I64].WithCapacity(32) }
+	}
+
+	/// Clears all points while retaining the underlying buffer capacity for reuse.
+	pub fun Clear(var self) {
+		self.points.Clear()
+	}
+
+	/// Appends a point `(x, y)` to the path.
+	pub fun AddPoint(var self, x: I64, y: I64) {
+		self.points.Push(x)
+		self.points.Push(y)
+	}
+
+	/// Starts a new sub-path at `(x, y)` (same storage as `AddPoint`, preserving vertex order).
+	pub fun MoveTo(var self, x: I64, y: I64) {
+		self.AddPoint(x, y)
+	}
+
+	/// Appends a line endpoint `(x, y)` to the current sub-path.
+	pub fun LineTo(var self, x: I64, y: I64) {
+		self.AddPoint(x, y)
+	}
+
+	/// Returns the number of points currently stored.
+	pub fun PointCount(self) -> I64 {
+		self.points.Len() / 2
+	}
+
+	/// Returns `true` if the path has no points.
+	pub fun IsEmpty(self) -> Bool {
+		self.PointCount() == 0
+	}
+
+	/// Returns a snapshot copy of the raw interleaved coordinate list (`[x0, y0, x1, y1, ...]`).
+	///
+	/// The returned list is independent of this builder: subsequent `Clear()` or point mutations
+	/// do not modify previously returned coordinates, and mutating the snapshot does not affect
+	/// the builder.
+	pub fun Coordinates(self) -> List[I64] {
+		let out = List[I64].WithCapacity(self.points.Len())
+		out.AppendAll(self.points)
+		out
+	}
+
+	/// Computes the integer bounding box of all points in one pass, or an empty `ClipRect` if no points exist.
+	pub fun Bounds(self) -> ClipRect {
+		let count = self.PointCount()
+		if count == 0 { return ClipRect.New(0, 0, 0, 0) }
+		var minX = self.points[0]
+		var maxX = minX
+		var minY = self.points[1]
+		var maxY = minY
+		var i = 1
+		for i < count {
+			let px = self.points[i * 2]
+			let py = self.points[i * 2 + 1]
+			if px < minX {
+				minX = px
+			}
+			if px > maxX {
+				maxX = px
+			}
+			if py < minY {
+				minY = py
+			}
+			if py > maxY {
+				maxY = py
+			}
+			i += 1
+		}
+		ClipRect.New(minX, minY, maxX - minX + 1, maxY - minY + 1)
+	}
+
+	/// Strokes all connected path segments onto `canvas` without temporary allocations.
+	pub fun StrokeRgba(self, var canvas: CanvasRgba, color: U32) {
+		let count = self.PointCount()
+		if count < 2 { return }
+		var i = 1
+		for i < count {
+			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			i += 1
+		}
+	}
+
+	/// Strokes all connected path segments onto an `RGB565` `Canvas565`.
+	pub fun Stroke565(self, var canvas: Canvas565, color: U16) {
+		let count = self.PointCount()
+		if count < 2 { return }
+		var i = 1
+		for i < count {
+			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			i += 1
+		}
+	}
+}

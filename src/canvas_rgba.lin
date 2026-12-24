@@ -1,0 +1,541 @@
+// --- Hosted Convenience Wrapper (`CanvasRgba`) ---
+
+fun FillRgbaPixels(var dst: List[U32], fill: U32, count: I64) {
+	if count <= 0 { return }
+	let chunk = MinI64(count, 256)
+	var pattern: Array[U32, 256] = Array.Zero()
+	// SAFETY: `pattern` is a live stack array of 256 `U32` elements; `chunk <= 256`.
+	let pp = unsafe { pattern.AsPtr() }
+	var i = 0
+	for i < chunk {
+		// SAFETY: loop invariant `0 <= i < chunk <= 256`.
+		unsafe {
+			pp[i] = fill
+		}
+		i += 1
+	}
+	let pat = pattern.AsSlice()[0..chunk]
+	var remain = count
+	for remain >= chunk {
+		dst.AppendSlice(pat)
+		remain -= chunk
+	}
+	if remain > 0 {
+		dst.AppendSlice(pattern.AsSlice()[0..remain])
+	}
+}
+
+/// GC-managed `RGBA8888` 2D canvas for hosted applications, CLI tools, and snapshot tests.
+pub struct CanvasRgba {
+	width: I64
+	height: I64
+	clip: ClipRect
+	pixels: List[U32]
+}
+
+def CanvasRgba {
+	/// Allocates a `width x height` `RGBA8888` canvas initialized to `COLOR_TRANSPARENT` (`0x00000000`).
+	pub fun New(width: I64, height: I64) -> CanvasRgba {
+		CanvasRgba.NewFilled(width, height, COLOR_TRANSPARENT)
+	}
+
+	/// Allocates a `width x height` `RGBA8888` canvas filled with `fill`.
+	pub fun NewFilled(width: I64, height: I64, fill: U32) -> CanvasRgba {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		let total = w * h
+		var px: List[U32] = List[U32].WithCapacity(total)
+		FillRgbaPixels(var px, fill, total)
+		CanvasRgba{
+			width: w
+			height: h
+			clip: ClipRect.New(0, 0, w, h)
+			pixels: px
+		}
+	}
+
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	pub fun Len(self) -> I64 {
+		self.pixels.Len()
+	}
+
+	/// Resizes the canvas to `width x height`, reusing the existing pixel buffer storage.
+	pub fun Resize(var self, width: I64, height: I64, fill: U32) {
+		let w = if width > 0 && height > 0 { width } else { 0 }
+		let h = if width > 0 && height > 0 { height } else { 0 }
+		self.width = w
+		self.height = h
+		self.clip = ClipRect.New(0, 0, w, h)
+		self.pixels.Clear()
+		let total = w * h
+		self.pixels.Reserve(total)
+		FillRgbaPixels(var self.pixels, fill, total)
+	}
+
+	/// Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
+	pub fun AppendPpmP6(var self, var out: List[U8]) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			AppendSurfaceRgbaPpmP6(var out, surf)
+		}
+	}
+
+	/// Returns a snapshot copy of the canvas pixel buffer in row-major order.
+	pub fun Pixels(self) -> List[U32] {
+		let out = List[U32].WithCapacity(self.pixels.Len())
+		out.AppendAll(self.pixels)
+		out
+	}
+
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	pub fun Clear(var self, color: U32) {
+		let px = self.pixels
+		let w = self.width
+		let h = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
+			surf.SetClip(cl)
+			surf.Clear(color)
+		}
+	}
+
+	pub fun ClearAll(var self, color: U32) {
+		let px = self.pixels
+		let w = self.width
+		let h = self.height
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), w, h) }
+			surf.ClearAll(color)
+		}
+	}
+
+	pub fun SetPixel(var self, x: I64, y: I64, color: U32) {
+		if !self.clip.Contains(x, y) { return }
+		self.pixels.Set(y * self.width + x, color)
+	}
+
+	pub fun BlendPixel(var self, x: I64, y: I64, src: U32) {
+		if !self.clip.Contains(x, y) { return }
+		let idx = y * self.width + x
+		let dst = self.pixels.Get(idx) ?? 0u32
+		self.pixels.Set(idx, AlphaBlendRgba(dst, src))
+	}
+
+	pub fun GetPixel(self, x: I64, y: I64) -> U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u32 }
+		self.pixels.Get(y * self.width + x) ?? 0u32
+	}
+
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U32 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U32].None
+		}
+		self.pixels.Get(y * self.width + x)
+	}
+
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.HLine(x, y, w, color)
+		}
+	}
+
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.VLine(x, y, h, color)
+		}
+	}
+
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawLine(x0, y0, x1, y1, color)
+		}
+	}
+
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRect(x, y, w, h, color)
+		}
+	}
+
+	pub fun BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlendRect(x, y, w, h, src)
+		}
+	}
+
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRoundedRect(x, y, w, h, r, color)
+		}
+	}
+
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillCircle(cx, cy, r, color)
+		}
+	}
+
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillTriangle(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	pub fun Blit(var self, dstX: I64, dstY: I64, src: CanvasRgba) {
+		let dstPx = self.pixels
+		let srcPx = src.pixels
+		let dw = self.width
+		let dh = self.height
+		let sw = src.width
+		let sh = src.height
+		let cl = self.clip
+		fixed (dstPx, srcPx) {
+			// SAFETY: both `dstPx` and `srcPx` are pinned by `fixed` for the duration of this block.
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
+			// SAFETY: `srcPx` is pinned by `fixed` for the duration of this block.
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
+			dstSurf.SetClip(cl)
+			dstSurf.Blit(dstX, dstY, srcSurf)
+		}
+	}
+
+	pub fun BlitAlpha(var self, dstX: I64, dstY: I64, src: CanvasRgba) {
+		let dstPx = self.pixels
+		let srcPx = src.pixels
+		let dw = self.width
+		let dh = self.height
+		let sw = src.width
+		let sh = src.height
+		let cl = self.clip
+		fixed (dstPx, srcPx) {
+			// SAFETY: both `dstPx` and `srcPx` are pinned by `fixed` for the duration of this block.
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(dstPx.AsPtr(), dstPx.Len(), dw, dh) }
+			// SAFETY: `srcPx` is pinned by `fixed` for the duration of this block.
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(srcPx.AsPtr(), srcPx.Len(), sw, sh) }
+			dstSurf.SetClip(cl)
+			dstSurf.BlitAlpha(dstX, dstY, srcSurf)
+		}
+	}
+
+	@NoGC
+	pub fun DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawLineAA(x0, y0, x1, y1, thickness, color)
+		}
+	}
+
+	@NoGC
+	pub fun FillCircleAA(var self, cx: F64, cy: F64, r: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillCircleAA(cx, cy, r, color)
+		}
+	}
+
+	@NoGC
+	pub fun StrokeCircleAA(var self, cx: F64, cy: F64, r: F64, thickness: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.StrokeCircleAA(cx, cy, r, thickness, color)
+		}
+	}
+
+	@NoGC
+	pub fun FillRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillRoundedRectAA(x, y, w, h, r, color)
+		}
+	}
+
+	@NoGC
+	pub fun StrokeRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, thickness: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.StrokeRoundedRectAA(x, y, w, h, r, thickness, color)
+		}
+	}
+
+	@NoGC
+	pub fun FillTriangleAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, x2: F64, y2: F64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.FillTriangleAA(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	@NoGC
+	pub fun BlitAlphaMask(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, color: U32) {
+		self.BlitAlphaMaskStride(x, y, mask, w, h, w, color)
+	}
+
+	@NoGC
+	pub fun BlitAlphaMaskStride(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, stride: I64, color: U32) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlitAlphaMaskStride(x, y, mask, w, h, stride, color)
+		}
+	}
+
+	@NoGC
+	pub fun BlitScaledNearest(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlitScaledNearest(dstX, dstY, dstW, dstH, src)
+		}
+	}
+
+	@NoGC
+	pub fun BlitScaledBilinear(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlitScaledBilinear(dstX, dstY, dstW, dstH, src)
+		}
+	}
+
+	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let chH = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, chH) }
+			surf.SetClip(cl)
+			surf.DrawChar(x, y, ch, color, scale)
+		}
+	}
+
+	pub fun DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64) {
+		self.DrawTextWrapped(x, y, 0, text, color, scale)
+	}
+
+	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.DrawTextWrapped(x, y, maxWidth, text, color, scale)
+		}
+	}
+
+	/// Exports the canvas to Netpbm ASCII PPM (`P3`) format.
+	pub fun ToPpmP3(self) -> String {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			SurfaceRgbaToPpmP3(surf)
+		}
+	}
+
+	/// Exports the canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+	pub fun ToPpmP6(self) -> List[U8] {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			let surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			SurfaceRgbaToPpmP6(surf)
+		}
+	}
+}

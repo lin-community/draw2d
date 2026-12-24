@@ -14,6 +14,10 @@
 - **`@NoGC` 2D 光栅图元与内置 5x7 ASCII 字体**：
   - `Clear`、`ClearAll`、`SetPixel`、`GetPixel`、`HLine`、`VLine`、整数 Bresenham `DrawLine`、`DrawRect`、`FillRect`、`DrawRoundedRect`、`FillRoundedRect`、中点法 `DrawCircle` 与 `FillCircle`、`DrawTriangle` 与半空间法 `FillTriangle`、重叠安全 `Blit` / `BlitRegion` / `BlitKeyed`。
   - 完整可打印 ASCII（`0x20..=0x7E`）5x7 位图字体（`DrawChar`、`DrawText`、`DrawTextWrapped`、`TextWidth`、`TextHeight`），支持整数缩放（`1x`、`2x` 等）与 `\n` 换行。
+- **`@NoGC` SDF 抗锯齿原语、灰度字形混合与像素屏缩放（`SurfaceRgba` & `CanvasRgba`）**：
+  - `DrawLineAA`（胶囊 SDF）、`FillCircleAA`、`StrokeCircleAA`（圆环 SDF，彻底消除 45° 斜向缺像素）、`FillRoundedRectAA`、`StrokeRoundedRectAA`、`FillTriangleAA`（半空间有向边距离）。
+  - `BlitAlphaMask` 与 `BlitAlphaMaskStride`：8 位灰度覆盖率混合，采用精确整数舍入 `(RgbaToA(color) * coverage + 127) / 255`，可直连 `lin-community/font` 4×4 超采样字形。
+  - `BlitScaledNearest`（锐利整数倍像素屏缩放，内置 `2x` 快路径）与 `BlitScaledBilinear`（平滑双线性滤波，兼顾半透明 Alpha 无黑边）。
 - **宿主便捷画布与 PPM 快照导出**：
   - `CanvasRgba` 与 `Canvas565` 封装提供 `ToPpmP3()`（ASCII）与 `ToPpmP6()`（二进制）Netpbm 导出器，便于可视化调试与黄金快照测试。
   - `Pixels()` 返回画布像素缓冲的独立快照副本；修改返回列表不会影响画布，后续画布编辑也不会改动先前返回的快照。
@@ -65,6 +69,14 @@ pub fun RenderOledFrame() -> U8 {
 	vram.Get(0) ?? 0u8
 }
 ```
+
+完整 480×800 掌机 UI 示例见 [examples/pocket_ui.lin](examples/pocket_ui.lin)（涵盖 `*AA` 抗锯齿外壳/按钮/喇叭斜杠、`BlitAlphaMask` 与 2× 最近邻像素屏缩放）。
+
+## 桌面端与 AI 最佳实践
+
+- **桌面 UI 优先使用 `*AA` 原语**：请优先调用 `FillRoundedRectAA`、`StrokeRoundedRectAA`、`FillCircleAA`、`StrokeCircleAA`、`DrawLineAA`、`FillTriangleAA`，避免叠画两圈整数 `DrawCircle` 或 `DrawLine` 产生 45° 锯齿与缺口；所有 `*AA` 原语均为 `@NoGC`（`0 B/op`）。
+- **搭配 `lin-community/font` 使用 `BlitAlphaMask`**：渲染中文或矢量抗锯齿文字时，使用 `lin-community/font` 生成 4×4 超采样灰度字形掩码，再通过 `BlitAlphaMask` / `BlitAlphaMaskStride` 合成至 `SurfaceRgba` 或 `CanvasRgba`；内置 5×7 点阵仅推荐用于裸机 OLED 或极简调试 HUD。
+- **Windows / 桌面窗口开启 HiDPI / DPI-Aware**：在 Windows 桌面后端展示 `draw2d` 软件帧缓冲时，请务必开启 Windows DPI-Aware（如 SDL3 的 `SDL_WINDOW_HIGH_PIXEL_DENSITY`），防止系统位图拉伸导致文字和线条发糊。复古像素游戏画面使用 `BlitScaledNearest` 做整数倍锐利放大，头像或背景使用 `BlitScaledBilinear` 平滑缩放。
 
 ## 许可证
 

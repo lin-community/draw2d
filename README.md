@@ -14,6 +14,10 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 - **`@NoGC` 2D Raster Primitives & Built-in 5x7 ASCII Font**:
   - `Clear`, `ClearAll`, `SetPixel`, `GetPixel`, `HLine`, `VLine`, integer Bresenham `DrawLine`, `DrawRect`, `FillRect`, `DrawRoundedRect`, `FillRoundedRect`, midpoint `DrawCircle` & `FillCircle`, `DrawTriangle` & half-space `FillTriangle`, overlap-safe `Blit` / `BlitRegion` / `BlitKeyed`.
   - Full printable ASCII (`0x20..=0x7E`) 5x7 bitmap font (`DrawChar`, `DrawText`, `DrawTextWrapped`, `TextWidth`, `TextHeight`) with integer scaling (`1x`, `2x`, ...) and `\n` line wrapping.
+- **`@NoGC` SDF Anti-Aliased Primitives, Glyph Mask Blending & Scaling (`SurfaceRgba` & `CanvasRgba`)**:
+  - `DrawLineAA` (capsule SDF), `FillCircleAA`, `StrokeCircleAA` (ring SDF with gap-free 45° diagonals), `FillRoundedRectAA`, `StrokeRoundedRectAA`, `FillTriangleAA` (half-space signed edge distance).
+  - `BlitAlphaMask` & `BlitAlphaMaskStride`: 8-bit grayscale coverage blending with exact integer rounding `(RgbaToA(color) * coverage + 127) / 255` for direct integration with `lin-community/font` 4x4 supersampled glyphs.
+  - `BlitScaledNearest` (crisp integer-ratio pixel art scaling with a fast `2x` path) & `BlitScaledBilinear` (smooth premultiplied-alpha-safe filtering).
 - **Hosted Convenience Canvases & PPM Snapshots**:
   - `CanvasRgba` and `Canvas565` wrappers with `ToPpmP3()` (ASCII) and `ToPpmP6()` (binary) Netpbm exporters for visual debugging and golden snapshot tests.
   - `Pixels()` returns an independent snapshot copy of the canvas pixel buffer; mutating the returned list never affects the canvas, and later canvas edits never alter previously returned snapshots.
@@ -22,7 +26,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.1.5"
+"lin-community/draw2d" = "0.2.0"
 ```
 
 ```bash
@@ -67,6 +71,14 @@ pub fun RenderOledFrame() -> U8 {
 	vram.Get(0) ?? 0u8
 }
 ```
+
+See [examples/pocket_ui.lin](examples/pocket_ui.lin) for a full 480×800 handheld UI frame combining `*AA` primitives, `BlitAlphaMask`, and 2× nearest-neighbor pixel screen scaling.
+
+## Desktop & AI Best Practices
+
+- **Prefer `*AA` primitives for desktop UI**: Use `FillRoundedRectAA`, `StrokeRoundedRectAA`, `FillCircleAA`, `StrokeCircleAA`, `DrawLineAA`, and `FillTriangleAA` instead of stacking integer `DrawCircle` / `DrawLine` outlines. They eliminate stair-stepping and 45° diagonal gaps while remaining `@NoGC` (`0 B/op`).
+- **Use `BlitAlphaMask` with `lin-community/font`**: For crisp CJK and vector typography, rasterize 4×4 supersampled grayscale glyph masks with `lin-community/font` and blend them onto `SurfaceRgba` / `CanvasRgba` via `BlitAlphaMask` or `BlitAlphaMaskStride`. Reserve the built-in 5×7 font for bare-metal OLEDs and tiny debug HUDs.
+- **Enable HiDPI / DPI-Aware windows on Windows & macOS**: When presenting a `draw2d` software framebuffer through SDL3/desktop backends, enable Windows DPI-Awareness and pass `SDL_WINDOW_HIGH_PIXEL_DENSITY` so Windows does not bitmap-blur the rendered UI. Scale sharp retro pixel screens with `BlitScaledNearest` and smooth artwork/avatars with `BlitScaledBilinear`.
 
 ## License
 

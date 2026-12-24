@@ -1,0 +1,208 @@
+//! Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (RGB565 / RGBA8888 / Mono1),
+//! SDF anti-aliased shapes, alpha-mask glyph blitting, scaling, clipping, 5x7 ASCII bitmap font,
+//! and hosted Canvas + Netpbm PPM exporters.
+
+// --- Color Constants ---
+
+pub const COLOR_TRANSPARENT: U32 = 0x00000000u32
+pub const COLOR_BLACK: U32 = 0x000000ffu32
+pub const COLOR_WHITE: U32 = 0xffffffffu32
+pub const COLOR_RED: U32 = 0xff0000ffu32
+pub const COLOR_GREEN: U32 = 0x00ff00ffu32
+pub const COLOR_BLUE: U32 = 0x0000ffffu32
+pub const COLOR_YELLOW: U32 = 0xffff00ffu32
+pub const COLOR_CYAN: U32 = 0x00ffffffu32
+pub const COLOR_MAGENTA: U32 = 0xff00ffffu32
+
+pub const RGB565_BLACK: U16 = 0x0000u16
+pub const RGB565_WHITE: U16 = 0xffffu16
+pub const RGB565_RED: U16 = 0xf800u16
+pub const RGB565_GREEN: U16 = 0x07e0u16
+pub const RGB565_BLUE: U16 = 0x001fu16
+pub const RGB565_YELLOW: U16 = 0xffe0u16
+pub const RGB565_CYAN: U16 = 0x07ffu16
+pub const RGB565_MAGENTA: U16 = 0xf81fu16
+
+// --- Internal Integer Helpers (`@NoGC`) ---
+
+@NoGC
+fun MinI64(a: I64, b: I64) -> I64 {
+	if a < b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun MaxI64(a: I64, b: I64) -> I64 {
+	if a > b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun AbsI64(a: I64) -> I64 {
+	if a < 0 {
+		-a
+	} else {
+		a
+	}
+}
+
+@NoGC
+fun ClampI64(v: I64, lo: I64, hi: I64) -> I64 {
+	if v < lo {
+		lo
+	} else if v > hi {
+		hi
+	} else {
+		v
+	}
+}
+
+// --- `@NoGC` Color & Pixel Conversions ---
+
+/// Packs 8-bit `r, g, b` (`0..=255`, clamped) into a 16-bit `RGB565` pixel (`RRRRRGGGGGGBBBBB`).
+@NoGC
+pub fun Rgb888To565(r: I64, g: I64, b: I64) -> U16 {
+	let rc = ClampI64(r, 0, 255)
+	let gc = ClampI64(g, 0, 255)
+	let bc = ClampI64(b, 0, 255)
+	((rc >> 3 & 0x1f) << 11 | (gc >> 2 & 0x3f) << 5 | bc >> 3 & 0x1f) as U16
+}
+
+/// Extracts the 8-bit red channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToR(c: U16) -> U8 {
+	let r5 = c as I64 >> 11 & 0x1f
+	(r5 << 3 | r5 >> 2) as U8
+}
+
+/// Extracts the 8-bit green channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToG(c: U16) -> U8 {
+	let g6 = c as I64 >> 5 & 0x3f
+	(g6 << 2 | g6 >> 4) as U8
+}
+
+/// Extracts the 8-bit blue channel (`0..=255`) from an `RGB565` pixel using bit replication.
+@NoGC
+pub fun Rgb565ToB(c: U16) -> U8 {
+	let b5 = c as I64 & 0x1f
+	(b5 << 3 | b5 >> 2) as U8
+}
+
+/// Packs 8-bit `r, g, b, a` (`0..=255`, clamped) into a 32-bit `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun Rgba(r: I64, g: I64, b: I64, a: I64) -> U32 {
+	let rc = ClampI64(r, 0, 255) as U32
+	let gc = ClampI64(g, 0, 255) as U32
+	let bc = ClampI64(b, 0, 255) as U32
+	let ac = ClampI64(a, 0, 255) as U32
+	rc << 24u32 | gc << 16u32 | bc << 8u32 | ac
+}
+
+/// Packs opaque 8-bit `r, g, b` (`a = 255`) into a 32-bit `RGBA8888` pixel (`0xRRGGBBFF`).
+@NoGC
+pub fun Rgb(r: I64, g: I64, b: I64) -> U32 {
+	Rgba(r, g, b, 255)
+}
+
+/// Extracts the 8-bit red channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToR(c: U32) -> U8 {
+	(c >> 24u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit green channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToG(c: U32) -> U8 {
+	(c >> 16u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit blue channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToB(c: U32) -> U8 {
+	(c >> 8u32 & 0xffu32) as U8
+}
+
+/// Extracts the 8-bit alpha channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+@NoGC
+pub fun RgbaToA(c: U32) -> U8 {
+	(c & 0xffu32) as U8
+}
+
+/// Converts an `RGB565` pixel to an opaque `RGBA8888` pixel (`a = 255`).
+@NoGC
+pub fun Rgb565ToRgba(c: U16) -> U32 {
+	Rgba(Rgb565ToR(c) as I64, Rgb565ToG(c) as I64, Rgb565ToB(c) as I64, 255)
+}
+
+/// Converts the RGB channels of an `RGBA8888` pixel to `RGB565`.
+@NoGC
+pub fun RgbaTo565(c: U32) -> U16 {
+	Rgb888To565(RgbaToR(c) as I64, RgbaToG(c) as I64, RgbaToB(c) as I64)
+}
+
+/// Straight-alpha Porter-Duff `src` over `dst` blend for `RGBA8888` (`0xRRGGBBAA`).
+@NoGC
+pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32 {
+	let sa = RgbaToA(src) as I64
+	if sa <= 0 { return dst }
+	if sa >= 255 { return src }
+	let da = RgbaToA(dst) as I64
+	if da <= 0 { return src }
+	let sr = RgbaToR(src) as I64
+	let sg = RgbaToG(src) as I64
+	let sb = RgbaToB(src) as I64
+	let dr = RgbaToR(dst) as I64
+	let dg = RgbaToG(dst) as I64
+	let db = RgbaToB(dst) as I64
+	let invSa = 255 - sa
+	if da >= 255 {
+		let r = (sr * sa + dr * invSa + 127) / 255
+		let g = (sg * sa + dg * invSa + 127) / 255
+		let b = (sb * sa + db * invSa + 127) / 255
+		return Rgba(r, g, b, 255)
+	}
+	let outA255 = sa * 255 + da * invSa
+	if outA255 <= 0 { return 0u32 }
+	let half = outA255 >> 1
+	let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
+	let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
+	let b = (sb * sa * 255 + db * da * invSa + half) / outA255
+	let a = (outA255 + 127) / 255
+	Rgba(r, g, b, a)
+}
+
+/// Linearly interpolates between two `RGB565` colors with fixed-point factor `t256` (`0..=256`).
+@NoGC
+pub fun LerpRgb565(a: U16, b: U16, t256: I64) -> U16 {
+	let t = ClampI64(t256, 0, 256)
+	if t <= 0 { return a }
+	if t >= 256 { return b }
+	let inv = 256 - t
+	let ra = a as I64 >> 11 & 0x1f
+	let ga = a as I64 >> 5 & 0x3f
+	let ba = a as I64 & 0x1f
+	let rb = b as I64 >> 11 & 0x1f
+	let gb = b as I64 >> 5 & 0x3f
+	let bb = b as I64 & 0x1f
+	let r = ra * inv + rb * t + 128 >> 8
+	let g = ga * inv + gb * t + 128 >> 8
+	let bl = ba * inv + bb * t + 128 >> 8
+	(r << 11 | g << 5 | bl) as U16
+}
+
+/// Blends `src` over `dst` in `RGB565` space using 8-bit `alpha` (`0..=255`).
+@NoGC
+pub fun AlphaBlend565(dst: U16, src: U16, alpha: I64) -> U16 {
+	let a = ClampI64(alpha, 0, 255)
+	if a <= 0 { return dst }
+	if a >= 255 { return src }
+	let t256 = a + (a >> 7)
+	LerpRgb565(dst, src, t256)
+}

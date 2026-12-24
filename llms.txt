@@ -15,234 +15,41 @@
 
 ## Module `src`
 Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (RGB565 / RGBA8888 / Mono1),
-- `pub const COLOR_TRANSPARENT: U32`
-- `pub const COLOR_BLACK: U32`
-- `pub const COLOR_WHITE: U32`
-- `pub const COLOR_RED: U32`
-- `pub const COLOR_GREEN: U32`
-- `pub const COLOR_BLUE: U32`
-- `pub const COLOR_YELLOW: U32`
-- `pub const COLOR_CYAN: U32`
-- `pub const COLOR_MAGENTA: U32`
-- `pub const RGB565_BLACK: U16`
-- `pub const RGB565_WHITE: U16`
-- `pub const RGB565_RED: U16`
-- `pub const RGB565_GREEN: U16`
-- `pub const RGB565_BLUE: U16`
-- `pub const RGB565_YELLOW: U16`
-- `pub const RGB565_CYAN: U16`
-- `pub const RGB565_MAGENTA: U16`
+- `pub fun SurfaceRgba.DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32)` — Draws an anti-aliased thick line segment using a capsule SDF (`RGBA8888` straight-alpha).
+- `pub fun SurfaceRgba.FillCircleAA(var self, cx: F64, cy: F64, r: F64, color: U32)` — Draws an anti-aliased filled circle using a circle SDF (`RGBA8888` straight-alpha).
+- `pub fun SurfaceRgba.StrokeCircleAA(var self, cx: F64, cy: F64, r: F64, thickness: F64, color: U32)` — Draws an anti-aliased circle outline using a ring SDF (`abs(dist - r) - thickness * 0.5`).
+- `pub fun SurfaceRgba.FillRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, color: U32)` — Draws an anti-aliased filled rounded rectangle using a rounded-box SDF (`RGBA8888` straight-alpha).
+- `pub fun SurfaceRgba.StrokeRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, thickness: F64, color: U32)` — Draws an anti-aliased rounded rectangle outline using a ring rounded-box SDF.
+- `pub fun SurfaceRgba.FillTriangleAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, x2: F64, y2: F64, color: U32)` — Draws an anti-aliased filled triangle using normalized half-space signed edge distances.
 - `pub const FONT_5X7_WIDTH: I64`
 - `pub const FONT_5X7_HEIGHT: I64`
 - `pub const FONT_5X7_ADVANCE_X: I64`
 - `pub const FONT_5X7_ADVANCE_Y: I64`
-- `pub fun Rgb888To565(r: I64, g: I64, b: I64) -> U16` — Packs 8-bit `r, g, b` (`0..=255`, clamped) into a 16-bit `RGB565` pixel (`RRRRRGGGGGGBBBBB`).
-- `pub fun Rgb565ToR(c: U16) -> U8` — Extracts the 8-bit red channel (`0..=255`) from an `RGB565` pixel using bit replication.
-- `pub fun Rgb565ToG(c: U16) -> U8` — Extracts the 8-bit green channel (`0..=255`) from an `RGB565` pixel using bit replication.
-- `pub fun Rgb565ToB(c: U16) -> U8` — Extracts the 8-bit blue channel (`0..=255`) from an `RGB565` pixel using bit replication.
-- `pub fun Rgba(r: I64, g: I64, b: I64, a: I64) -> U32` — Packs 8-bit `r, g, b, a` (`0..=255`, clamped) into a 32-bit `RGBA8888` pixel (`0xRRGGBBAA`).
-- `pub fun Rgb(r: I64, g: I64, b: I64) -> U32` — Packs opaque 8-bit `r, g, b` (`a = 255`) into a 32-bit `RGBA8888` pixel (`0xRRGGBBFF`).
-- `pub fun RgbaToR(c: U32) -> U8` — Extracts the 8-bit red channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
-- `pub fun RgbaToG(c: U32) -> U8` — Extracts the 8-bit green channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
-- `pub fun RgbaToB(c: U32) -> U8` — Extracts the 8-bit blue channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
-- `pub fun RgbaToA(c: U32) -> U8` — Extracts the 8-bit alpha channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
-- `pub fun Rgb565ToRgba(c: U16) -> U32` — Converts an `RGB565` pixel to an opaque `RGBA8888` pixel (`a = 255`).
-- `pub fun RgbaTo565(c: U32) -> U16` — Converts the RGB channels of an `RGBA8888` pixel to `RGB565`.
-- `pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32` — Straight-alpha Porter-Duff `src` over `dst` blend for `RGBA8888` (`0xRRGGBBAA`).
-- `pub fun LerpRgb565(a: U16, b: U16, t256: I64) -> U16` — Linearly interpolates between two `RGB565` colors with fixed-point factor `t256` (`0..=256`).
-- `pub fun AlphaBlend565(dst: U16, src: U16, alpha: I64) -> U16` — Blends `src` over `dst` in `RGB565` space using 8-bit `alpha` (`0..=255`).
-- `pub struct ClipRect { pub x: I64 pub y: I64 pub w: I64 pub h: I64 }` — Axis-aligned integer clipping rectangle `[x, x + w) x [y, y + h)`.
-- `pub fun ClipRect.New(x: I64, y: I64, w: I64, h: I64) -> ClipRect`
-- `pub fun ClipRect.IsEmpty(self) -> Bool`
-- `pub fun ClipRect.Right(self) -> I64`
-- `pub fun ClipRect.Bottom(self) -> I64`
-- `pub fun ClipRect.Contains(self, px: I64, py: I64) -> Bool` — Returns `true` if pixel `(px, py)` lies inside `[x, x + w) x [y, y + h)`.
-- `pub fun ClipRect.ContainsRect(self, other: ClipRect) -> Bool` — Returns `true` if non-empty `other` is completely contained inside `self`.
-- `pub fun ClipRect.Intersect(self, other: ClipRect) -> ClipRect` — Returns the intersection of `self` and `other` (an empty `ClipRect` if disjoint).
-- `pub struct MutSlice[T] { /* private fields */ }` — Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or `fixed` `List[T]`).
-- `pub unsafe fun MutSlice.FromRaw(ptr: *T, len: I64) -> MutSlice[T]` — Wraps `len` elements starting at `ptr` into a `MutSlice[T]`.
-- `pub fun MutSlice.Empty() -> MutSlice[T]`
-- `pub fun MutSlice.Len(self) -> I64`
-- `pub fun MutSlice.IsEmpty(self) -> Bool`
-- `pub fun MutSlice.AsPtr(self) -> *T`
-- `pub fun MutSlice.Get(self, idx: I64) -> Option[T]`
-- `pub fun MutSlice.Set(var self, idx: I64, val: T) -> Bool`
-- `pub fun MutSlice.Fill(var self, val: T)`
-- `pub fun MutSlice.Sub(self, start: I64, end: I64) -> MutSlice[T]` — Returns a clamped sub-slice view `[start, end)` sharing the same backing memory.
 - `pub fun Font5x7Glyph(ch: U8) -> U64` — Returns a 56-bit row-packed 5x7 bitmap for printable ASCII `ch` (`0x20..=0x7E`; non-printable maps to `'?'`).
 - `pub fun Font5x7Pixel(ch: U8, col: I64, row: I64) -> Bool` — Returns `true` if glyph pixel `(col, row)` (`0 <= col < 5`, `0 <= row < 7`) is lit for ASCII `ch`.
 - `pub fun TextWidth(text: String, scale: I64) -> I64` — Measures the bounding pixel width of multi-line `text` at integer `scale` (`>= 1`).
 - `pub fun TextHeight(text: String, scale: I64) -> I64` — Measures the bounding pixel height of multi-line `text` at integer `scale` (`>= 1`).
-- `pub struct Surface565 { /* private fields */ }` — Zero-GC 2D software surface over caller-owned `RGB565` (`MutSlice[U16]`) memory.
-- `pub fun Surface565.New(buf: MutSlice[U16], width: I64, height: I64) -> Surface565` — Creates an `RGB565` surface over `buf` with tight row stride (`stride == width`).
-- `pub fun Surface565.NewWithStride(buf: MutSlice[U16], width: I64, height: I64, stride: I64) -> Surface565` — Creates an `RGB565` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
-- `pub unsafe fun Surface565.FromRaw(ptr: *U16, len: I64, width: I64, height: I64) -> Surface565` — Creates an `RGB565` surface directly from raw pointer `ptr` and element count `len`.
-- `pub fun Surface565.Width(self) -> I64`
-- `pub fun Surface565.Height(self) -> I64`
-- `pub fun Surface565.Stride(self) -> I64`
-- `pub fun Surface565.Buffer(self) -> MutSlice[U16]`
-- `pub fun Surface565.Bounds(self) -> ClipRect`
-- `pub fun Surface565.Clip(self) -> ClipRect`
-- `pub fun Surface565.SetClip(var self, rect: ClipRect)` — Sets the active clipping rectangle (automatically clamped to surface bounds).
-- `pub fun Surface565.ResetClip(var self)` — Resets the clipping rectangle to the full surface bounds `(0, 0, width, height)`.
-- `pub fun Surface565.WithClip(self, rect: ClipRect) -> Surface565` — Returns a shallow view with its clip intersected with `rect`.
-- `pub fun Surface565.Clear(var self, color: U16)` — Fills the active clip region with `color`.
-- `pub fun Surface565.ClearAll(var self, color: U16)` — Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
-- `pub fun Surface565.SetPixel(var self, x: I64, y: I64, color: U16)` — Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
-- `pub fun Surface565.GetPixel(self, x: I64, y: I64) -> U16` — Reads the pixel at `(x, y)`, returning `0u16` if `(x, y)` is outside surface bounds.
-- `pub fun Surface565.TryGetPixel(self, x: I64, y: I64) -> Option[U16]` — Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
-- `pub fun Surface565.HLine(var self, x: I64, y: I64, w: I64, color: U16)` — Draws a clipped horizontal span `[x, x + w)` at row `y`.
-- `pub fun Surface565.VLine(var self, x: I64, y: I64, h: I64, color: U16)` — Draws a clipped vertical span `[y, y + h)` at column `x`.
-- `pub fun Surface565.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16)` — Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)` inclusive.
-- `pub fun Surface565.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16)` — Draws a 1px rectangle outline `[x, x + w) x [y, y + h)` without double-plotting corners.
-- `pub fun Surface565.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16)` — Fills axis-aligned rectangle `[x, x + w) x [y, y + h)` clipped against `self.clip`.
-- `pub fun Surface565.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16)` — Draws a 1px rounded rectangle outline with corner radius `r`.
-- `pub fun Surface565.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16)` — Fills a rounded rectangle `[x, x + w) x [y, y + h)` with corner radius `r`.
-- `pub fun Surface565.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16)` — Draws a midpoint circle outline centered at `(cx, cy)` with radius `r`.
-- `pub fun Surface565.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16)` — Fills a midpoint circle centered at `(cx, cy)` with radius `r` using non-overlapping scanlines.
-- `pub fun Surface565.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16)` — Draws a 1px triangle outline connecting `(x0, y0)`, `(x1, y1)`, and `(x2, y2)`.
-- `pub fun Surface565.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16)` — Fills the triangle `(x0, y0)-(x1, y1)-(x2, y2)` using clipped integer half-space edge functions.
-- `pub fun Surface565.Blit(var self, dstX: I64, dstY: I64, src: Surface565)` — Copies `src` onto `self` with top-left at `(dstX, dstY)` (clipping both source and destination, overlap-safe).
-- `pub fun Surface565.BlitRegion(var self, dstX: I64, dstY: I64, src: Surface565, srcRect: ClipRect)` — Copies sub-rectangle `srcRect` from `src` onto `self` at `(dstX, dstY)`.
-- `pub fun Surface565.BlitKeyed(var self, dstX: I64, dstY: I64, src: Surface565, transparentKey: U16)` — Copies `src` onto `self` at `(dstX, dstY)`, skipping pixels equal to `transparentKey`.
 - `pub fun Surface565.DrawChar(var self, x: I64, y: I64, ch: U8, color: U16, scale: I64)` — Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
 - `pub fun Surface565.DrawText(var self, x: I64, y: I64, text: String, color: U16, scale: I64)` — Renders multi-line ASCII `text` at `(x, y)` with integer `scale` (`1`, `2`, ...) and `\n` line breaks.
 - `pub fun Surface565.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U16, scale: I64)` — Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
-- `pub struct SurfaceRgba { /* private fields */ }` — Zero-GC 2D software surface over caller-owned `RGBA8888` (`0xRRGGBBAA`, `MutSlice[U32]`) memory.
-- `pub fun SurfaceRgba.New(buf: MutSlice[U32], width: I64, height: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface over `buf` with tight row stride (`stride == width`).
-- `pub fun SurfaceRgba.NewWithStride(buf: MutSlice[U32], width: I64, height: I64, stride: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
-- `pub unsafe fun SurfaceRgba.FromRaw(ptr: *U32, len: I64, width: I64, height: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface directly from raw pointer `ptr` and element count `len`.
-- `pub fun SurfaceRgba.Width(self) -> I64`
-- `pub fun SurfaceRgba.Height(self) -> I64`
-- `pub fun SurfaceRgba.Stride(self) -> I64`
-- `pub fun SurfaceRgba.Buffer(self) -> MutSlice[U32]`
-- `pub fun SurfaceRgba.Bounds(self) -> ClipRect`
-- `pub fun SurfaceRgba.Clip(self) -> ClipRect`
-- `pub fun SurfaceRgba.SetClip(var self, rect: ClipRect)`
-- `pub fun SurfaceRgba.ResetClip(var self)`
-- `pub fun SurfaceRgba.WithClip(self, rect: ClipRect) -> SurfaceRgba`
-- `pub fun SurfaceRgba.Clear(var self, color: U32)` — Fills the active clip region with `color` (exact overwrite).
-- `pub fun SurfaceRgba.ClearAll(var self, color: U32)` — Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
-- `pub fun SurfaceRgba.SetPixel(var self, x: I64, y: I64, color: U32)` — Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
-- `pub fun SurfaceRgba.BlendPixel(var self, x: I64, y: I64, src: U32)` — Alpha-blends `src` over the destination pixel at `(x, y)` using `AlphaBlendRgba`.
-- `pub fun SurfaceRgba.GetPixel(self, x: I64, y: I64) -> U32` — Reads the pixel at `(x, y)`, returning `0u32` if `(x, y)` is outside surface bounds.
-- `pub fun SurfaceRgba.TryGetPixel(self, x: I64, y: I64) -> Option[U32]` — Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
-- `pub fun SurfaceRgba.HLine(var self, x: I64, y: I64, w: I64, color: U32)`
-- `pub fun SurfaceRgba.VLine(var self, x: I64, y: I64, h: I64, color: U32)`
-- `pub fun SurfaceRgba.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32)`
-- `pub fun SurfaceRgba.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
-- `pub fun SurfaceRgba.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
-- `pub fun SurfaceRgba.BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32)` — Alpha-blends a filled rectangle `[x, x + w) x [y, y + h)` using `AlphaBlendRgba`.
-- `pub fun SurfaceRgba.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
-- `pub fun SurfaceRgba.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
-- `pub fun SurfaceRgba.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
-- `pub fun SurfaceRgba.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
-- `pub fun SurfaceRgba.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
-- `pub fun SurfaceRgba.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
+- `pub fun SurfaceRgba.DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64)` — Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
+- `pub fun SurfaceRgba.DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64)` — Renders multi-line ASCII `text` at `(x, y)` with integer `scale` (`1`, `2`, ...) and `\n` line breaks.
+- `pub fun SurfaceRgba.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64)` — Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
+- `pub fun SurfaceMono.DrawChar(var self, x: I64, y: I64, ch: U8, on: Bool, scale: I64)` — Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
+- `pub fun SurfaceMono.DrawText(var self, x: I64, y: I64, text: String, on: Bool, scale: I64)` — Renders multi-line ASCII `text` at `(x, y)` with integer `scale` (`1`, `2`, ...) and `\n` line breaks.
+- `pub fun SurfaceMono.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, on: Bool, scale: I64)` — Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
+- `pub fun Surface565.Blit(var self, dstX: I64, dstY: I64, src: Surface565)` — Copies `src` onto `self` with top-left at `(dstX, dstY)` (clipping both source and destination, overlap-safe).
+- `pub fun Surface565.BlitRegion(var self, dstX: I64, dstY: I64, src: Surface565, srcRect: ClipRect)` — Copies sub-rectangle `srcRect` from `src` onto `self` at `(dstX, dstY)`.
+- `pub fun Surface565.BlitKeyed(var self, dstX: I64, dstY: I64, src: Surface565, transparentKey: U16)` — Copies `src` onto `self` at `(dstX, dstY)`, skipping pixels equal to `transparentKey`.
+- `pub fun SurfaceMono.Blit(var self, dstX: I64, dstY: I64, src: SurfaceMono)`
+- `pub fun SurfaceMono.BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceMono, srcRect: ClipRect)`
 - `pub fun SurfaceRgba.Blit(var self, dstX: I64, dstY: I64, src: SurfaceRgba)`
 - `pub fun SurfaceRgba.BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceRgba, srcRect: ClipRect)`
 - `pub fun SurfaceRgba.BlitAlpha(var self, dstX: I64, dstY: I64, src: SurfaceRgba)` — Alpha-blends `src` onto `self` at `(dstX, dstY)` using `AlphaBlendRgba`.
-- `pub fun SurfaceRgba.DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64)`
-- `pub fun SurfaceRgba.DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64)`
-- `pub fun SurfaceRgba.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64)`
-- `pub enum MonoLayout { Ssd1306Page RowMajor }` — Memory packing layout for 1-bit monochrome OLED / e-Paper framebuffers.
-- `pub fun MonoBufferLen(width: I64, height: I64, layout: MonoLayout) -> I64` — Returns the minimum byte buffer length required for a `width x height` 1-bit surface with `layout`.
-- `pub struct SurfaceMono { /* private fields */ }` — Zero-GC 1-bit monochrome framebuffer view (`MutSlice[U8]`) for SSD1306 OLED and e-Paper displays.
-- `pub fun SurfaceMono.New(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono` — Creates a 1-bit monochrome surface using SSD1306 vertical page layout (`MonoLayout.Ssd1306Page`).
-- `pub fun SurfaceMono.NewRowMajor(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono` — Creates a 1-bit monochrome surface using row-major MSB-first layout (`MonoLayout.RowMajor`).
-- `pub fun SurfaceMono.NewWithLayout(buf: MutSlice[U8], width: I64, height: I64, layout: MonoLayout) -> SurfaceMono` — Creates a 1-bit monochrome surface with explicit `MonoLayout`.
-- `pub unsafe fun SurfaceMono.FromRaw(ptr: *U8, len: I64, width: I64, height: I64, layout: MonoLayout) -> SurfaceMono` — Creates a 1-bit monochrome surface directly from raw pointer `ptr` and byte count `len`.
-- `pub fun SurfaceMono.Width(self) -> I64`
-- `pub fun SurfaceMono.Height(self) -> I64`
-- `pub fun SurfaceMono.Layout(self) -> MonoLayout`
-- `pub fun SurfaceMono.Buffer(self) -> MutSlice[U8]`
-- `pub fun SurfaceMono.Bounds(self) -> ClipRect`
-- `pub fun SurfaceMono.Clip(self) -> ClipRect`
-- `pub fun SurfaceMono.SetClip(var self, rect: ClipRect)`
-- `pub fun SurfaceMono.ResetClip(var self)`
-- `pub fun SurfaceMono.WithClip(self, rect: ClipRect) -> SurfaceMono`
-- `pub fun SurfaceMono.Clear(var self, on: Bool)` — Fills the active clip region with `on` (`true` = 1, `false` = 0).
-- `pub fun SurfaceMono.ClearAll(var self, on: Bool)` — Fills the entire valid surface `(0, 0, width, height)` with `on`, ignoring active sub-clip.
-- `pub fun SurfaceMono.SetPixel(var self, x: I64, y: I64, on: Bool)` — Sets or clears pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
-- `pub fun SurfaceMono.InvertPixel(var self, x: I64, y: I64)` — Toggles pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
-- `pub fun SurfaceMono.GetPixel(self, x: I64, y: I64) -> Bool` — Reads pixel `(x, y)`, returning `false` if outside surface bounds.
-- `pub fun SurfaceMono.TryGetPixel(self, x: I64, y: I64) -> Option[Bool]` — Reads pixel `(x, y)`, returning `Option.None` if out of surface bounds.
-- `pub fun SurfaceMono.HLine(var self, x: I64, y: I64, w: I64, on: Bool)`
-- `pub fun SurfaceMono.VLine(var self, x: I64, y: I64, h: I64, on: Bool)`
-- `pub fun SurfaceMono.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, on: Bool)`
-- `pub fun SurfaceMono.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool)`
-- `pub fun SurfaceMono.FillRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool)`
-- `pub fun SurfaceMono.InvertRect(var self, x: I64, y: I64, w: I64, h: I64)` — Toggles all pixels inside `[x, x + w) x [y, y + h)` clipped to `self.clip`.
-- `pub fun SurfaceMono.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool)`
-- `pub fun SurfaceMono.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool)`
-- `pub fun SurfaceMono.DrawCircle(var self, cx: I64, cy: I64, r: I64, on: Bool)`
-- `pub fun SurfaceMono.FillCircle(var self, cx: I64, cy: I64, r: I64, on: Bool)`
-- `pub fun SurfaceMono.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool)`
-- `pub fun SurfaceMono.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool)`
-- `pub fun SurfaceMono.Blit(var self, dstX: I64, dstY: I64, src: SurfaceMono)`
-- `pub fun SurfaceMono.BlitRegion(var self, dstX: I64, dstY: I64, src: SurfaceMono, srcRect: ClipRect)`
-- `pub fun SurfaceMono.DrawChar(var self, x: I64, y: I64, ch: U8, on: Bool, scale: I64)`
-- `pub fun SurfaceMono.DrawText(var self, x: I64, y: I64, text: String, on: Bool, scale: I64)`
-- `pub fun SurfaceMono.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, on: Bool, scale: I64)`
-- `pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String` — Exports a `SurfaceRgba` to Netpbm ASCII PPM (`P3`) text format for visual debugging and golden snapshots.
-- `pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8]` — Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
-- `pub fun Surface565ToPpmP3(surf: Surface565) -> String` — Exports a `Surface565` to Netpbm ASCII PPM (`P3`) text format.
-- `pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8]` — Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
-- `pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String` — Exports a 1-bit `SurfaceMono` to Netpbm ASCII PPM (`P3`) text format (`true` -> white, `false` -> black).
-- `pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8]` — Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
-- `pub struct PathBuilder { /* private fields */ }` — Reusable integer 2D path point buffer storing interleaved `(x, y)` coordinates.
-- `pub fun PathBuilder.New() -> PathBuilder` — Creates an empty `PathBuilder` with preallocated point capacity for reuse across frames.
-- `pub fun PathBuilder.Clear(var self)` — Clears all points while retaining the underlying buffer capacity for reuse.
-- `pub fun PathBuilder.AddPoint(var self, x: I64, y: I64)` — Appends a point `(x, y)` to the path.
-- `pub fun PathBuilder.MoveTo(var self, x: I64, y: I64)` — Starts a new sub-path at `(x, y)` (same storage as `AddPoint`, preserving vertex order).
-- `pub fun PathBuilder.LineTo(var self, x: I64, y: I64)` — Appends a line endpoint `(x, y)` to the current sub-path.
-- `pub fun PathBuilder.PointCount(self) -> I64` — Returns the number of points currently stored.
-- `pub fun PathBuilder.IsEmpty(self) -> Bool` — Returns `true` if the path has no points.
-- `pub fun PathBuilder.Coordinates(self) -> List[I64]` — Returns a snapshot copy of the raw interleaved coordinate list (`[x0, y0, x1, y1, ...]`).
-- `pub fun PathBuilder.Bounds(self) -> ClipRect` — Computes the integer bounding box of all points in one pass, or an empty `ClipRect` if no points exist.
-- `pub fun PathBuilder.StrokeRgba(self, var canvas: CanvasRgba, color: U32)` — Strokes all connected path segments onto `canvas` without temporary allocations.
-- `pub fun PathBuilder.Stroke565(self, var canvas: Canvas565, color: U16)` — Strokes all connected path segments onto an `RGB565` `Canvas565`.
-- `pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba)` — Appends the Netpbm binary PPM (`P6`) byte representation of `surf` into an existing output buffer.
-- `pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565)` — Appends the Netpbm binary PPM (`P6`) byte representation of `RGB565` `surf` into an existing buffer.
-- `pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono)` — Appends the Netpbm binary PPM (`P6`) byte representation of 1-bit `surf` into an existing buffer.
-- `pub struct CanvasRgba { /* private fields */ }` — GC-managed `RGBA8888` 2D canvas for hosted applications, CLI tools, and snapshot tests.
-- `pub fun CanvasRgba.New(width: I64, height: I64) -> CanvasRgba` — Allocates a `width x height` `RGBA8888` canvas initialized to `COLOR_TRANSPARENT` (`0x00000000`).
-- `pub fun CanvasRgba.NewFilled(width: I64, height: I64, fill: U32) -> CanvasRgba` — Allocates a `width x height` `RGBA8888` canvas filled with `fill`.
-- `pub fun CanvasRgba.Width(self) -> I64`
-- `pub fun CanvasRgba.Height(self) -> I64`
-- `pub fun CanvasRgba.Len(self) -> I64`
-- `pub fun CanvasRgba.Resize(var self, width: I64, height: I64, fill: U32)` — Resizes the canvas to `width x height`, reusing the existing pixel buffer storage.
-- `pub fun CanvasRgba.AppendPpmP6(var self, var out: List[U8])` — Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
-- `pub fun CanvasRgba.Pixels(self) -> List[U32]` — Returns a snapshot copy of the canvas pixel buffer in row-major order.
-- `pub fun CanvasRgba.Bounds(self) -> ClipRect`
-- `pub fun CanvasRgba.Clip(self) -> ClipRect`
-- `pub fun CanvasRgba.SetClip(var self, rect: ClipRect)`
-- `pub fun CanvasRgba.ResetClip(var self)`
-- `pub fun CanvasRgba.Clear(var self, color: U32)`
-- `pub fun CanvasRgba.ClearAll(var self, color: U32)`
-- `pub fun CanvasRgba.SetPixel(var self, x: I64, y: I64, color: U32)`
-- `pub fun CanvasRgba.BlendPixel(var self, x: I64, y: I64, src: U32)`
-- `pub fun CanvasRgba.GetPixel(self, x: I64, y: I64) -> U32`
-- `pub fun CanvasRgba.TryGetPixel(self, x: I64, y: I64) -> Option[U32]`
-- `pub fun CanvasRgba.HLine(var self, x: I64, y: I64, w: I64, color: U32)`
-- `pub fun CanvasRgba.VLine(var self, x: I64, y: I64, h: I64, color: U32)`
-- `pub fun CanvasRgba.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32)`
-- `pub fun CanvasRgba.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
-- `pub fun CanvasRgba.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
-- `pub fun CanvasRgba.BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32)`
-- `pub fun CanvasRgba.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
-- `pub fun CanvasRgba.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
-- `pub fun CanvasRgba.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
-- `pub fun CanvasRgba.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
-- `pub fun CanvasRgba.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
-- `pub fun CanvasRgba.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
-- `pub fun CanvasRgba.Blit(var self, dstX: I64, dstY: I64, src: CanvasRgba)`
-- `pub fun CanvasRgba.BlitAlpha(var self, dstX: I64, dstY: I64, src: CanvasRgba)`
-- `pub fun CanvasRgba.DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64)`
-- `pub fun CanvasRgba.DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64)`
-- `pub fun CanvasRgba.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64)`
-- `pub fun CanvasRgba.ToPpmP3(self) -> String` — Exports the canvas to Netpbm ASCII PPM (`P3`) format.
-- `pub fun CanvasRgba.ToPpmP6(self) -> List[U8]` — Exports the canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+- `pub fun SurfaceRgba.BlitAlphaMask(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, color: U32)` — Blends a tightly packed 8-bit grayscale alpha mask (`stride == w`) using `color`.
+- `pub fun SurfaceRgba.BlitAlphaMaskStride(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, stride: I64, color: U32)` — Blends an 8-bit grayscale coverage mask with row `stride` (`stride >= w`) onto `self` using `color`.
+- `pub fun SurfaceRgba.BlitScaledNearest(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba)` — Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using sharp nearest-neighbor sampling.
+- `pub fun SurfaceRgba.BlitScaledBilinear(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba)` — Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using bilinear filtering.
 - `pub struct Canvas565 { /* private fields */ }` — GC-managed `RGB565` 2D canvas for hosted applications, LCD simulator previews, and snapshot tests.
 - `pub fun Canvas565.New(width: I64, height: I64) -> Canvas565` — Allocates a `width x height` `RGB565` canvas initialized to `RGB565_BLACK` (`0x0000`).
 - `pub fun Canvas565.NewFilled(width: I64, height: I64, fill: U16) -> Canvas565` — Allocates a `width x height` `RGB565` canvas filled with `fill`.
@@ -278,4 +85,217 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (RGB565 / RGB
 - `pub fun Canvas565.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U16, scale: I64)`
 - `pub fun Canvas565.ToPpmP3(self) -> String` — Exports the `RGB565` canvas to Netpbm ASCII PPM (`P3`) format.
 - `pub fun Canvas565.ToPpmP6(self) -> List[U8]` — Exports the `RGB565` canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+- `pub struct CanvasRgba { /* private fields */ }` — GC-managed `RGBA8888` 2D canvas for hosted applications, CLI tools, and snapshot tests.
+- `pub fun CanvasRgba.New(width: I64, height: I64) -> CanvasRgba` — Allocates a `width x height` `RGBA8888` canvas initialized to `COLOR_TRANSPARENT` (`0x00000000`).
+- `pub fun CanvasRgba.NewFilled(width: I64, height: I64, fill: U32) -> CanvasRgba` — Allocates a `width x height` `RGBA8888` canvas filled with `fill`.
+- `pub fun CanvasRgba.Width(self) -> I64`
+- `pub fun CanvasRgba.Height(self) -> I64`
+- `pub fun CanvasRgba.Len(self) -> I64`
+- `pub fun CanvasRgba.Resize(var self, width: I64, height: I64, fill: U32)` — Resizes the canvas to `width x height`, reusing the existing pixel buffer storage.
+- `pub fun CanvasRgba.AppendPpmP6(var self, var out: List[U8])` — Appends the canvas as Netpbm binary PPM (`P6`) bytes into `out` without allocating an intermediate buffer.
+- `pub fun CanvasRgba.Pixels(self) -> List[U32]` — Returns a snapshot copy of the canvas pixel buffer in row-major order.
+- `pub fun CanvasRgba.Bounds(self) -> ClipRect`
+- `pub fun CanvasRgba.Clip(self) -> ClipRect`
+- `pub fun CanvasRgba.SetClip(var self, rect: ClipRect)`
+- `pub fun CanvasRgba.ResetClip(var self)`
+- `pub fun CanvasRgba.Clear(var self, color: U32)`
+- `pub fun CanvasRgba.ClearAll(var self, color: U32)`
+- `pub fun CanvasRgba.SetPixel(var self, x: I64, y: I64, color: U32)`
+- `pub fun CanvasRgba.BlendPixel(var self, x: I64, y: I64, src: U32)`
+- `pub fun CanvasRgba.GetPixel(self, x: I64, y: I64) -> U32`
+- `pub fun CanvasRgba.TryGetPixel(self, x: I64, y: I64) -> Option[U32]`
+- `pub fun CanvasRgba.HLine(var self, x: I64, y: I64, w: I64, color: U32)`
+- `pub fun CanvasRgba.VLine(var self, x: I64, y: I64, h: I64, color: U32)`
+- `pub fun CanvasRgba.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32)`
+- `pub fun CanvasRgba.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
+- `pub fun CanvasRgba.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
+- `pub fun CanvasRgba.BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32)`
+- `pub fun CanvasRgba.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
+- `pub fun CanvasRgba.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
+- `pub fun CanvasRgba.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
+- `pub fun CanvasRgba.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
+- `pub fun CanvasRgba.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
+- `pub fun CanvasRgba.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
+- `pub fun CanvasRgba.Blit(var self, dstX: I64, dstY: I64, src: CanvasRgba)`
+- `pub fun CanvasRgba.BlitAlpha(var self, dstX: I64, dstY: I64, src: CanvasRgba)`
+- `pub fun CanvasRgba.DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32)`
+- `pub fun CanvasRgba.FillCircleAA(var self, cx: F64, cy: F64, r: F64, color: U32)`
+- `pub fun CanvasRgba.StrokeCircleAA(var self, cx: F64, cy: F64, r: F64, thickness: F64, color: U32)`
+- `pub fun CanvasRgba.FillRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, color: U32)`
+- `pub fun CanvasRgba.StrokeRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, thickness: F64, color: U32)`
+- `pub fun CanvasRgba.FillTriangleAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, x2: F64, y2: F64, color: U32)`
+- `pub fun CanvasRgba.BlitAlphaMask(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, color: U32)`
+- `pub fun CanvasRgba.BlitAlphaMaskStride(var self, x: I64, y: I64, mask: Slice[U8], w: I64, h: I64, stride: I64, color: U32)`
+- `pub fun CanvasRgba.BlitScaledNearest(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba)`
+- `pub fun CanvasRgba.BlitScaledBilinear(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba)`
+- `pub fun CanvasRgba.DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64)`
+- `pub fun CanvasRgba.DrawText(var self, x: I64, y: I64, text: String, color: U32, scale: I64)`
+- `pub fun CanvasRgba.DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64)`
+- `pub fun CanvasRgba.ToPpmP3(self) -> String` — Exports the canvas to Netpbm ASCII PPM (`P3`) format.
+- `pub fun CanvasRgba.ToPpmP6(self) -> List[U8]` — Exports the canvas to Netpbm binary PPM (`P6`) raw byte buffer.
+- `pub struct ClipRect { pub x: I64 pub y: I64 pub w: I64 pub h: I64 }` — Axis-aligned integer clipping rectangle `[x, x + w) x [y, y + h)`.
+- `pub fun ClipRect.New(x: I64, y: I64, w: I64, h: I64) -> ClipRect`
+- `pub fun ClipRect.IsEmpty(self) -> Bool`
+- `pub fun ClipRect.Right(self) -> I64`
+- `pub fun ClipRect.Bottom(self) -> I64`
+- `pub fun ClipRect.Contains(self, px: I64, py: I64) -> Bool` — Returns `true` if pixel `(px, py)` lies inside `[x, x + w) x [y, y + h)`.
+- `pub fun ClipRect.ContainsRect(self, other: ClipRect) -> Bool` — Returns `true` if non-empty `other` is completely contained inside `self`.
+- `pub fun ClipRect.Intersect(self, other: ClipRect) -> ClipRect` — Returns the intersection of `self` and `other` (an empty `ClipRect` if disjoint).
+- `pub const COLOR_TRANSPARENT: U32`
+- `pub const COLOR_BLACK: U32`
+- `pub const COLOR_WHITE: U32`
+- `pub const COLOR_RED: U32`
+- `pub const COLOR_GREEN: U32`
+- `pub const COLOR_BLUE: U32`
+- `pub const COLOR_YELLOW: U32`
+- `pub const COLOR_CYAN: U32`
+- `pub const COLOR_MAGENTA: U32`
+- `pub const RGB565_BLACK: U16`
+- `pub const RGB565_WHITE: U16`
+- `pub const RGB565_RED: U16`
+- `pub const RGB565_GREEN: U16`
+- `pub const RGB565_BLUE: U16`
+- `pub const RGB565_YELLOW: U16`
+- `pub const RGB565_CYAN: U16`
+- `pub const RGB565_MAGENTA: U16`
+- `pub fun Rgb888To565(r: I64, g: I64, b: I64) -> U16` — Packs 8-bit `r, g, b` (`0..=255`, clamped) into a 16-bit `RGB565` pixel (`RRRRRGGGGGGBBBBB`).
+- `pub fun Rgb565ToR(c: U16) -> U8` — Extracts the 8-bit red channel (`0..=255`) from an `RGB565` pixel using bit replication.
+- `pub fun Rgb565ToG(c: U16) -> U8` — Extracts the 8-bit green channel (`0..=255`) from an `RGB565` pixel using bit replication.
+- `pub fun Rgb565ToB(c: U16) -> U8` — Extracts the 8-bit blue channel (`0..=255`) from an `RGB565` pixel using bit replication.
+- `pub fun Rgba(r: I64, g: I64, b: I64, a: I64) -> U32` — Packs 8-bit `r, g, b, a` (`0..=255`, clamped) into a 32-bit `RGBA8888` pixel (`0xRRGGBBAA`).
+- `pub fun Rgb(r: I64, g: I64, b: I64) -> U32` — Packs opaque 8-bit `r, g, b` (`a = 255`) into a 32-bit `RGBA8888` pixel (`0xRRGGBBFF`).
+- `pub fun RgbaToR(c: U32) -> U8` — Extracts the 8-bit red channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+- `pub fun RgbaToG(c: U32) -> U8` — Extracts the 8-bit green channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+- `pub fun RgbaToB(c: U32) -> U8` — Extracts the 8-bit blue channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+- `pub fun RgbaToA(c: U32) -> U8` — Extracts the 8-bit alpha channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
+- `pub fun Rgb565ToRgba(c: U16) -> U32` — Converts an `RGB565` pixel to an opaque `RGBA8888` pixel (`a = 255`).
+- `pub fun RgbaTo565(c: U32) -> U16` — Converts the RGB channels of an `RGBA8888` pixel to `RGB565`.
+- `pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32` — Straight-alpha Porter-Duff `src` over `dst` blend for `RGBA8888` (`0xRRGGBBAA`).
+- `pub fun LerpRgb565(a: U16, b: U16, t256: I64) -> U16` — Linearly interpolates between two `RGB565` colors with fixed-point factor `t256` (`0..=256`).
+- `pub fun AlphaBlend565(dst: U16, src: U16, alpha: I64) -> U16` — Blends `src` over `dst` in `RGB565` space using 8-bit `alpha` (`0..=255`).
+- `pub struct MutSlice[T] { /* private fields */ }` — Zero-GC mutable slice view over caller-owned contiguous storage (`Array[T, N]`, MMIO, or `fixed` `List[T]`).
+- `pub unsafe fun MutSlice.FromRaw(ptr: *T, len: I64) -> MutSlice[T]` — Wraps `len` elements starting at `ptr` into a `MutSlice[T]`.
+- `pub fun MutSlice.Empty() -> MutSlice[T]`
+- `pub fun MutSlice.Len(self) -> I64`
+- `pub fun MutSlice.IsEmpty(self) -> Bool`
+- `pub fun MutSlice.AsPtr(self) -> *T`
+- `pub fun MutSlice.Get(self, idx: I64) -> Option[T]`
+- `pub fun MutSlice.Set(var self, idx: I64, val: T) -> Bool`
+- `pub fun MutSlice.Fill(var self, val: T)`
+- `pub fun MutSlice.Sub(self, start: I64, end: I64) -> MutSlice[T]` — Returns a clamped sub-slice view `[start, end)` sharing the same backing memory.
+- `pub struct PathBuilder { /* private fields */ }` — Reusable integer 2D path point buffer storing interleaved `(x, y)` coordinates.
+- `pub fun PathBuilder.New() -> PathBuilder` — Creates an empty `PathBuilder` with preallocated point capacity for reuse across frames.
+- `pub fun PathBuilder.Clear(var self)` — Clears all points while retaining the underlying buffer capacity for reuse.
+- `pub fun PathBuilder.AddPoint(var self, x: I64, y: I64)` — Appends a point `(x, y)` to the path.
+- `pub fun PathBuilder.MoveTo(var self, x: I64, y: I64)` — Starts a new sub-path at `(x, y)` (same storage as `AddPoint`, preserving vertex order).
+- `pub fun PathBuilder.LineTo(var self, x: I64, y: I64)` — Appends a line endpoint `(x, y)` to the current sub-path.
+- `pub fun PathBuilder.PointCount(self) -> I64` — Returns the number of points currently stored.
+- `pub fun PathBuilder.IsEmpty(self) -> Bool` — Returns `true` if the path has no points.
+- `pub fun PathBuilder.Coordinates(self) -> List[I64]` — Returns a snapshot copy of the raw interleaved coordinate list (`[x0, y0, x1, y1, ...]`).
+- `pub fun PathBuilder.Bounds(self) -> ClipRect` — Computes the integer bounding box of all points in one pass, or an empty `ClipRect` if no points exist.
+- `pub fun PathBuilder.StrokeRgba(self, var canvas: CanvasRgba, color: U32)` — Strokes all connected path segments onto `canvas` without temporary allocations.
+- `pub fun PathBuilder.Stroke565(self, var canvas: Canvas565, color: U16)` — Strokes all connected path segments onto an `RGB565` `Canvas565`.
+- `pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String` — Exports a `SurfaceRgba` to Netpbm ASCII PPM (`P3`) text format for visual debugging and golden snapshots.
+- `pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8]` — Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
+- `pub fun Surface565ToPpmP3(surf: Surface565) -> String` — Exports a `Surface565` to Netpbm ASCII PPM (`P3`) text format.
+- `pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8]` — Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
+- `pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String` — Exports a 1-bit `SurfaceMono` to Netpbm ASCII PPM (`P3`) text format (`true` -> white, `false` -> black).
+- `pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8]` — Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
+- `pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba)` — Appends the Netpbm binary PPM (`P6`) byte representation of `surf` into an existing output buffer.
+- `pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565)` — Appends the Netpbm binary PPM (`P6`) byte representation of `RGB565` `surf` into an existing buffer.
+- `pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono)` — Appends the Netpbm binary PPM (`P6`) byte representation of 1-bit `surf` into an existing buffer.
+- `pub struct Surface565 { /* private fields */ }` — Zero-GC 2D software surface over caller-owned `RGB565` (`MutSlice[U16]`) memory.
+- `pub fun Surface565.New(buf: MutSlice[U16], width: I64, height: I64) -> Surface565` — Creates an `RGB565` surface over `buf` with tight row stride (`stride == width`).
+- `pub fun Surface565.NewWithStride(buf: MutSlice[U16], width: I64, height: I64, stride: I64) -> Surface565` — Creates an `RGB565` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
+- `pub unsafe fun Surface565.FromRaw(ptr: *U16, len: I64, width: I64, height: I64) -> Surface565` — Creates an `RGB565` surface directly from raw pointer `ptr` and element count `len`.
+- `pub fun Surface565.Width(self) -> I64`
+- `pub fun Surface565.Height(self) -> I64`
+- `pub fun Surface565.Stride(self) -> I64`
+- `pub fun Surface565.Buffer(self) -> MutSlice[U16]`
+- `pub fun Surface565.Bounds(self) -> ClipRect`
+- `pub fun Surface565.Clip(self) -> ClipRect`
+- `pub fun Surface565.SetClip(var self, rect: ClipRect)` — Sets the active clipping rectangle (automatically clamped to surface bounds).
+- `pub fun Surface565.ResetClip(var self)` — Resets the clipping rectangle to the full surface bounds `(0, 0, width, height)`.
+- `pub fun Surface565.WithClip(self, rect: ClipRect) -> Surface565` — Returns a shallow view with its clip intersected with `rect`.
+- `pub fun Surface565.Clear(var self, color: U16)` — Fills the active clip region with `color`.
+- `pub fun Surface565.ClearAll(var self, color: U16)` — Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
+- `pub fun Surface565.SetPixel(var self, x: I64, y: I64, color: U16)` — Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
+- `pub fun Surface565.GetPixel(self, x: I64, y: I64) -> U16` — Reads the pixel at `(x, y)`, returning `0u16` if `(x, y)` is outside surface bounds.
+- `pub fun Surface565.TryGetPixel(self, x: I64, y: I64) -> Option[U16]` — Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
+- `pub fun Surface565.HLine(var self, x: I64, y: I64, w: I64, color: U16)` — Draws a clipped horizontal span `[x, x + w)` at row `y`.
+- `pub fun Surface565.VLine(var self, x: I64, y: I64, h: I64, color: U16)` — Draws a clipped vertical span `[y, y + h)` at column `x`.
+- `pub fun Surface565.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16)` — Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)` inclusive.
+- `pub fun Surface565.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16)` — Draws a 1px rectangle outline `[x, x + w) x [y, y + h)` without double-plotting corners.
+- `pub fun Surface565.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16)` — Fills axis-aligned rectangle `[x, x + w) x [y, y + h)` clipped against `self.clip`.
+- `pub fun Surface565.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16)` — Draws a 1px rounded rectangle outline with corner radius `r`.
+- `pub fun Surface565.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16)` — Fills a rounded rectangle `[x, x + w) x [y, y + h)` with corner radius `r`.
+- `pub fun Surface565.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16)` — Draws a midpoint circle outline centered at `(cx, cy)` with radius `r`.
+- `pub fun Surface565.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16)` — Fills a midpoint circle centered at `(cx, cy)` with radius `r` using non-overlapping scanlines.
+- `pub fun Surface565.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16)` — Draws a 1px triangle outline connecting `(x0, y0)`, `(x1, y1)`, and `(x2, y2)`.
+- `pub fun Surface565.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16)` — Fills the triangle `(x0, y0)-(x1, y1)-(x2, y2)` using clipped integer half-space edge functions.
+- `pub enum MonoLayout { Ssd1306Page RowMajor }` — Memory packing layout for 1-bit monochrome OLED / e-Paper framebuffers.
+- `pub fun MonoBufferLen(width: I64, height: I64, layout: MonoLayout) -> I64` — Returns the minimum byte buffer length required for a `width x height` 1-bit surface with `layout`.
+- `pub struct SurfaceMono { /* private fields */ }` — Zero-GC 1-bit monochrome framebuffer view (`MutSlice[U8]`) for SSD1306 OLED and e-Paper displays.
+- `pub fun SurfaceMono.New(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono` — Creates a 1-bit monochrome surface using SSD1306 vertical page layout (`MonoLayout.Ssd1306Page`).
+- `pub fun SurfaceMono.NewRowMajor(buf: MutSlice[U8], width: I64, height: I64) -> SurfaceMono` — Creates a 1-bit monochrome surface using row-major MSB-first layout (`MonoLayout.RowMajor`).
+- `pub fun SurfaceMono.NewWithLayout(buf: MutSlice[U8], width: I64, height: I64, layout: MonoLayout) -> SurfaceMono` — Creates a 1-bit monochrome surface with explicit `MonoLayout`.
+- `pub unsafe fun SurfaceMono.FromRaw(ptr: *U8, len: I64, width: I64, height: I64, layout: MonoLayout) -> SurfaceMono` — Creates a 1-bit monochrome surface directly from raw pointer `ptr` and byte count `len`.
+- `pub fun SurfaceMono.Width(self) -> I64`
+- `pub fun SurfaceMono.Height(self) -> I64`
+- `pub fun SurfaceMono.Layout(self) -> MonoLayout`
+- `pub fun SurfaceMono.Buffer(self) -> MutSlice[U8]`
+- `pub fun SurfaceMono.Bounds(self) -> ClipRect`
+- `pub fun SurfaceMono.Clip(self) -> ClipRect`
+- `pub fun SurfaceMono.SetClip(var self, rect: ClipRect)`
+- `pub fun SurfaceMono.ResetClip(var self)`
+- `pub fun SurfaceMono.WithClip(self, rect: ClipRect) -> SurfaceMono`
+- `pub fun SurfaceMono.Clear(var self, on: Bool)` — Fills the active clip region with `on` (`true` = 1, `false` = 0).
+- `pub fun SurfaceMono.ClearAll(var self, on: Bool)` — Fills the entire valid surface `(0, 0, width, height)` with `on`, ignoring active sub-clip.
+- `pub fun SurfaceMono.SetPixel(var self, x: I64, y: I64, on: Bool)` — Sets or clears pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
+- `pub fun SurfaceMono.InvertPixel(var self, x: I64, y: I64)` — Toggles pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
+- `pub fun SurfaceMono.GetPixel(self, x: I64, y: I64) -> Bool` — Reads pixel `(x, y)`, returning `false` if outside surface bounds.
+- `pub fun SurfaceMono.TryGetPixel(self, x: I64, y: I64) -> Option[Bool]` — Reads pixel `(x, y)`, returning `Option.None` if out of surface bounds.
+- `pub fun SurfaceMono.HLine(var self, x: I64, y: I64, w: I64, on: Bool)`
+- `pub fun SurfaceMono.VLine(var self, x: I64, y: I64, h: I64, on: Bool)`
+- `pub fun SurfaceMono.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, on: Bool)`
+- `pub fun SurfaceMono.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool)`
+- `pub fun SurfaceMono.FillRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool)`
+- `pub fun SurfaceMono.InvertRect(var self, x: I64, y: I64, w: I64, h: I64)` — Toggles all pixels inside `[x, x + w) x [y, y + h)` clipped to `self.clip`.
+- `pub fun SurfaceMono.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool)`
+- `pub fun SurfaceMono.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool)`
+- `pub fun SurfaceMono.DrawCircle(var self, cx: I64, cy: I64, r: I64, on: Bool)`
+- `pub fun SurfaceMono.FillCircle(var self, cx: I64, cy: I64, r: I64, on: Bool)`
+- `pub fun SurfaceMono.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool)`
+- `pub fun SurfaceMono.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool)`
+- `pub struct SurfaceRgba { /* private fields */ }` — Zero-GC 2D software surface over caller-owned `RGBA8888` (`0xRRGGBBAA`, `MutSlice[U32]`) memory.
+- `pub fun SurfaceRgba.New(buf: MutSlice[U32], width: I64, height: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface over `buf` with tight row stride (`stride == width`).
+- `pub fun SurfaceRgba.NewWithStride(buf: MutSlice[U32], width: I64, height: I64, stride: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
+- `pub unsafe fun SurfaceRgba.FromRaw(ptr: *U32, len: I64, width: I64, height: I64) -> SurfaceRgba` — Creates an `RGBA8888` surface directly from raw pointer `ptr` and element count `len`.
+- `pub fun SurfaceRgba.Width(self) -> I64`
+- `pub fun SurfaceRgba.Height(self) -> I64`
+- `pub fun SurfaceRgba.Stride(self) -> I64`
+- `pub fun SurfaceRgba.Buffer(self) -> MutSlice[U32]`
+- `pub fun SurfaceRgba.Bounds(self) -> ClipRect`
+- `pub fun SurfaceRgba.Clip(self) -> ClipRect`
+- `pub fun SurfaceRgba.SetClip(var self, rect: ClipRect)`
+- `pub fun SurfaceRgba.ResetClip(var self)`
+- `pub fun SurfaceRgba.WithClip(self, rect: ClipRect) -> SurfaceRgba`
+- `pub fun SurfaceRgba.Clear(var self, color: U32)` — Fills the active clip region with `color` (exact overwrite).
+- `pub fun SurfaceRgba.ClearAll(var self, color: U32)` — Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
+- `pub fun SurfaceRgba.SetPixel(var self, x: I64, y: I64, color: U32)` — Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
+- `pub fun SurfaceRgba.BlendPixel(var self, x: I64, y: I64, src: U32)` — Alpha-blends `src` over the destination pixel at `(x, y)` using `AlphaBlendRgba`.
+- `pub fun SurfaceRgba.GetPixel(self, x: I64, y: I64) -> U32` — Reads the pixel at `(x, y)`, returning `0u32` if `(x, y)` is outside surface bounds.
+- `pub fun SurfaceRgba.TryGetPixel(self, x: I64, y: I64) -> Option[U32]` — Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
+- `pub fun SurfaceRgba.HLine(var self, x: I64, y: I64, w: I64, color: U32)`
+- `pub fun SurfaceRgba.VLine(var self, x: I64, y: I64, h: I64, color: U32)`
+- `pub fun SurfaceRgba.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32)`
+- `pub fun SurfaceRgba.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
+- `pub fun SurfaceRgba.FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32)`
+- `pub fun SurfaceRgba.BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32)` — Alpha-blends a filled rectangle `[x, x + w) x [y, y + h)` using `AlphaBlendRgba`.
+- `pub fun SurfaceRgba.DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
+- `pub fun SurfaceRgba.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32)`
+- `pub fun SurfaceRgba.DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
+- `pub fun SurfaceRgba.FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32)`
+- `pub fun SurfaceRgba.DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
+- `pub fun SurfaceRgba.FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32)`
 

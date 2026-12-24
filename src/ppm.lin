@@ -1,0 +1,346 @@
+// --- PPM (Netpbm P3 ASCII & P6 Binary) Snapshot / Debug Exporters ---
+
+@NoGC
+fun PpmP6EstimateBytes(w: I64, h: I64) -> I64 {
+	let pixels = if w > 0 && h > 0 { w * h } else { 0 }
+	pixels * 3 + 64
+}
+
+@NoGC
+fun AppendDecimalBytes(p: *U8, posIn: I64, valueIn: I64) -> I64 {
+	var pos = posIn
+	var v = valueIn
+	if v < 0 {
+		// SAFETY: caller provides a scratch buffer with capacity for sign + decimal digits + trailer.
+		unsafe {
+			p[pos] = b'-'
+		}
+		pos += 1
+		v = -v
+	}
+	if v == 0 {
+		// SAFETY: caller provides a scratch buffer with capacity for at least one byte at `pos`.
+		unsafe {
+			p[pos] = b'0'
+		}
+		return pos + 1
+	}
+	var digits: Array[U8, 24] = Array.Zero()
+	// SAFETY: `digits` is a live stack array of length 24; `AsPtr()` stays valid for this function.
+	let dp = unsafe { digits.AsPtr() }
+	var n = 0
+	for v > 0 {
+		let d = v % 10
+		// SAFETY: an `I64` has at most 19 decimal digits, so `0 <= n < 24`.
+		unsafe {
+			dp[n] = (48 + d) as U8
+		}
+		n += 1
+		v = v / 10
+	}
+	var i = n - 1
+	for i >= 0 {
+		// SAFETY: `0 <= i < n < 24`, and caller scratch buffer holds the formatted `I64` width.
+		unsafe {
+			p[pos] = dp[i]
+		}
+		pos += 1
+		i -= 1
+	}
+	pos
+}
+
+/// Appends the `P6\n<w> <h>\n255\n` header and reserves exact capacity for all RGB pixel bytes.
+fun AppendPpmP6Header(var out: List[U8], w: I64, h: I64) {
+	var scratch: Array[U8, 64] = Array.Zero()
+	// SAFETY: `scratch` is a live stack array of length 64; max PPM header is 50 bytes.
+	let sp = unsafe { scratch.AsPtr() }
+	// SAFETY: indices 0..3 are within `scratch[0..64]`.
+	unsafe {
+		sp[0] = b'P'
+		sp[1] = b'6'
+		sp[2] = b'\n'
+	}
+	var n = 3
+	n = AppendDecimalBytes(sp, n, w)
+	// SAFETY: `n <= 23 < 64`.
+	unsafe {
+		sp[n] = b' '
+	}
+	n += 1
+	n = AppendDecimalBytes(sp, n, h)
+	// SAFETY: `n + 4 <= 48 < 64`.
+	unsafe {
+		sp[n] = b'\n'
+		sp[n + 1] = b'2'
+		sp[n + 2] = b'5'
+		sp[n + 3] = b'5'
+		sp[n + 4] = b'\n'
+	}
+	n += 5
+	let pixels = if w > 0 && h > 0 { w * h } else { 0 }
+	out.Reserve(n + pixels * 3)
+	out.AppendSlice(scratch.AsSlice()[0..n])
+}
+
+/// Exports a `SurfaceRgba` to Netpbm ASCII PPM (`P3`) text format for visual debugging and golden snapshots.
+pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			let c = surf.GetPixel(x, y)
+			sb.AppendI64(RgbaToR(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(RgbaToG(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(RgbaToB(c) as I64)
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a `SurfaceRgba` to Netpbm binary PPM (`P6`) raw byte buffer.
+pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
+	AppendSurfaceRgbaPpmP6(var out, surf)
+	out
+}
+
+/// Exports a `Surface565` to Netpbm ASCII PPM (`P3`) text format.
+pub fun Surface565ToPpmP3(surf: Surface565) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			let c = surf.GetPixel(x, y)
+			sb.AppendI64(Rgb565ToR(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(Rgb565ToG(c) as I64)
+			sb.Append(" ")
+			sb.AppendI64(Rgb565ToB(c) as I64)
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a `Surface565` to Netpbm binary PPM (`P6`) raw byte buffer.
+pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
+	AppendSurface565PpmP6(var out, surf)
+	out
+}
+
+/// Exports a 1-bit `SurfaceMono` to Netpbm ASCII PPM (`P3`) text format (`true` -> white, `false` -> black).
+pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String {
+	let w = surf.Width()
+	let h = surf.Height()
+	var sb = StringBuilder.New()
+	sb.Append("P3\n")
+	sb.AppendI64(w)
+	sb.Append(" ")
+	sb.AppendI64(h)
+	sb.Append("\n255\n")
+	var y = 0
+	for y < h {
+		var x = 0
+		for x < w {
+			if x > 0 {
+				sb.Append(" ")
+			}
+			if surf.GetPixel(x, y) {
+				sb.Append("255 255 255")
+			} else {
+				sb.Append("0 0 0")
+			}
+			x += 1
+		}
+		sb.Append("\n")
+		y += 1
+	}
+	sb.Build()
+}
+
+/// Exports a 1-bit `SurfaceMono` to Netpbm binary PPM (`P6`) raw byte buffer (`true` -> white, `false` -> black).
+pub fun SurfaceMonoToPpmP6(surf: SurfaceMono) -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(PpmP6EstimateBytes(surf.Width(), surf.Height()))
+	AppendSurfaceMonoPpmP6(var out, surf)
+	out
+}
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of `surf` into an existing output buffer.
+pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba) {
+	let w = surf.Width()
+	let h = surf.Height()
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let stride = surf.Stride()
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
+	var y = 0
+	for y < h {
+		let base = y * stride
+		var x = 0
+		for x < w {
+			if chunkLen + 3 > 768 {
+				out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+				chunkLen = 0
+			}
+			// SAFETY: `0 <= y < h` and `0 <= x < w` within validated `SurfaceRgba` buffer.
+			let c = unsafe { ptr[base + x] }
+			// SAFETY: `chunkLen + 3 <= 768`, so `cp[chunkLen..chunkLen+3]` is in bounds.
+			unsafe {
+				cp[chunkLen] = RgbaToR(c)
+				cp[chunkLen + 1] = RgbaToG(c)
+				cp[chunkLen + 2] = RgbaToB(c)
+			}
+			chunkLen += 3
+			x += 1
+		}
+		y += 1
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+	}
+}
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of `RGB565` `surf` into an existing buffer.
+pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565) {
+	let w = surf.Width()
+	let h = surf.Height()
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let stride = surf.Stride()
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
+	var y = 0
+	for y < h {
+		let base = y * stride
+		var x = 0
+		for x < w {
+			if chunkLen + 3 > 768 {
+				out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+				chunkLen = 0
+			}
+			// SAFETY: `0 <= y < h` and `0 <= x < w` within validated `Surface565` buffer.
+			let c = unsafe { ptr[base + x] }
+			// SAFETY: `chunkLen + 3 <= 768`, so `cp[chunkLen..chunkLen+3]` is in bounds.
+			unsafe {
+				cp[chunkLen] = Rgb565ToR(c)
+				cp[chunkLen + 1] = Rgb565ToG(c)
+				cp[chunkLen + 2] = Rgb565ToB(c)
+			}
+			chunkLen += 3
+			x += 1
+		}
+		y += 1
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+	}
+}
+
+/// Appends the Netpbm binary PPM (`P6`) byte representation of 1-bit `surf` into an existing buffer.
+pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono) {
+	let w = surf.Width()
+	let h = surf.Height()
+	AppendPpmP6Header(var out, w, h)
+	if w <= 0 || h <= 0 { return }
+	let ptr = surf.Buffer().AsPtr()
+	var chunk: Array[U8, 768] = Array.Zero()
+	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
+	let cp = unsafe { chunk.AsPtr() }
+	var chunkLen = 0
+	match surf.Layout() {
+		.Ssd1306Page => {
+			var y = 0
+			for y < h {
+				let pageBase = (y >> 3) * w
+				let mask = (1 << (y & 7)) as U8
+				var x = 0
+				for x < w {
+					if chunkLen + 3 > 768 {
+						out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+						chunkLen = 0
+					}
+					// SAFETY: `0 <= y < h` and `0 <= x < w` within validated SSD1306 page buffer.
+					let on = unsafe { ptr[pageBase + x] } & mask != 0u8
+					let v = if on { 255u8 } else { 0u8 }
+					// SAFETY: `chunkLen + 3 <= 768`, so `cp[chunkLen..chunkLen+3]` is in bounds.
+					unsafe {
+						cp[chunkLen] = v
+						cp[chunkLen + 1] = v
+						cp[chunkLen + 2] = v
+					}
+					chunkLen += 3
+					x += 1
+				}
+				y += 1
+			}
+		}
+		.RowMajor => {
+			let rowBytes = w + 7 >> 3
+			var y = 0
+			for y < h {
+				let rowBase = y * rowBytes
+				var x = 0
+				for x < w {
+					if chunkLen + 3 > 768 {
+						out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+						chunkLen = 0
+					}
+					let mask = (0x80 >> (x & 7)) as U8
+					// SAFETY: `0 <= y < h` and `0 <= x < w` within validated row-major mono buffer.
+					let on = unsafe { ptr[rowBase + (x >> 3)] } & mask != 0u8
+					let v = if on { 255u8 } else { 0u8 }
+					// SAFETY: `chunkLen + 3 <= 768`, so `cp[chunkLen..chunkLen+3]` is in bounds.
+					unsafe {
+						cp[chunkLen] = v
+						cp[chunkLen + 1] = v
+						cp[chunkLen + 2] = v
+					}
+					chunkLen += 3
+					x += 1
+				}
+				y += 1
+			}
+		}
+	}
+	if chunkLen > 0 {
+		out.AppendSlice(chunk.AsSlice()[0..chunkLen])
+	}
+}

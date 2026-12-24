@@ -1,0 +1,136 @@
+// --- Internal `@NoGC` Float & Coverage Helpers for SDF Anti-Aliasing ---
+
+import core.math
+
+@NoGC
+fun ClampF64(v: F64, lo: F64, hi: F64) -> F64 {
+	if v < lo {
+		lo
+	} else if v > hi {
+		hi
+	} else {
+		v
+	}
+}
+
+@NoGC
+fun MinF64(a: F64, b: F64) -> F64 {
+	if a < b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun MaxF64(a: F64, b: F64) -> F64 {
+	if a > b {
+		a
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun AbsF64(a: F64) -> F64 {
+	if a < 0.0 {
+		-a
+	} else {
+		a
+	}
+}
+
+@NoGC
+fun ClampCoordLo(v: F64, clipLo: I64, clipHi: I64) -> I64 {
+	let loF = clipLo as F64
+	let hiF = clipHi as F64
+	if v <= loF { return clipLo }
+	if v >= hiF { return clipHi }
+	math.Floor(v) as I64
+}
+
+@NoGC
+fun ClampCoordHi(v: F64, clipLo: I64, clipHi: I64) -> I64 {
+	let loF = clipLo as F64
+	let hiF = clipHi as F64
+	if v <= loF { return clipLo }
+	if v >= hiF { return clipHi }
+	math.Ceil(v) as I64
+}
+
+@NoGC
+fun WriteSolidSpanUnchecked(ptr: *U32, rowBase: I64, x0: I64, x1: I64, color: U32, baseA: I64) {
+	if x0 >= x1 { return }
+	if baseA >= 255 {
+		var x = x0
+		let end4 = x1 - 3
+		for x < end4 {
+			let idx = rowBase + x
+			// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds and `x + 3 < x1`.
+			unsafe {
+				ptr[idx] = color
+				ptr[idx + 1] = color
+				ptr[idx + 2] = color
+				ptr[idx + 3] = color
+			}
+			x += 4
+		}
+		for x < x1 {
+			// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds.
+			unsafe {
+				ptr[rowBase + x] = color
+			}
+			x += 1
+		}
+		return
+	}
+	var x = x0
+	for x < x1 {
+		let idx = rowBase + x
+		// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds.
+		let dst = unsafe { ptr[idx] }
+		// SAFETY: same validated index `idx`.
+		unsafe {
+			ptr[idx] = AlphaBlendRgba(dst, color)
+		}
+		x += 1
+	}
+}
+
+@NoGC
+fun BlendCovUnchecked(ptr: *U32, idx: I64, color: U32, r: I64, g: I64, b: I64, baseAF: F64, sdf: F64) {
+	let cov = ClampF64(0.5 - sdf, 0.0, 1.0)
+	if cov <= 0.0 { return }
+	let effAlpha = (baseAF * cov + 0.5) as I64
+	if effAlpha <= 0 { return }
+	if effAlpha >= 255 {
+		// SAFETY: caller guarantees `idx` lies within clipped surface bounds.
+		unsafe {
+			ptr[idx] = color
+		}
+		return
+	}
+	let src = Rgba(r, g, b, effAlpha)
+	// SAFETY: caller guarantees `idx` lies within clipped surface bounds.
+	let dst = unsafe { ptr[idx] }
+	// SAFETY: same validated index `idx`.
+	unsafe {
+		ptr[idx] = AlphaBlendRgba(dst, src)
+	}
+}
+
+@NoGC
+fun FillCornerPx(ptr: *U32, rowBase: I64, px: I64, qx: F64, qy2: F64, edgeSdf: F64, rad: F64, innerR: F64, innerR2: F64, outerR2: F64, color: U32, cr: I64, cg: I64, cb: I64, baseA: I64, baseAF: F64) {
+	if qx > 0.0 {
+		let d2 = qx * qx + qy2
+		if d2 < outerR2 {
+			if innerR > 0.0 && d2 <= innerR2 {
+				WriteSolidSpanUnchecked(ptr, rowBase, px, px + 1, color, baseA)
+			} else {
+				BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, math.Sqrt(d2) - rad)
+			}
+		}
+	} else {
+		BlendCovUnchecked(ptr, rowBase + px, color, cr, cg, cb, baseAF, edgeSdf)
+	}
+}

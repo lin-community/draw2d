@@ -1,0 +1,58 @@
+//! Minimal copyable pocket arcade UI example using `draw2d@0.2.0` `@NoGC` AA primitives,
+//! `BlitAlphaMask` (ready for `lin-community/font` 4x4 supersampled glyphs), and 2x nearest-neighbor scaling.
+
+import draw2d
+
+pub fun Main() -> I64 {
+	var canvas = draw2d.CanvasRgba.NewFilled(480, 800, draw2d.Rgba(24, 28, 36, 255))
+
+	// Handheld casing with smooth AA rounded border
+	canvas.FillRoundedRectAA(16.0, 16.0, 448.0, 768.0, 36.0, draw2d.Rgba(210, 208, 198, 255))
+	canvas.StrokeRoundedRectAA(16.0, 16.0, 448.0, 768.0, 36.0, 3.0, draw2d.Rgba(30, 32, 38, 255))
+
+	// Screen bezel + 2x crisp nearest-neighbor pixel screen (160x144 -> 320x288)
+	canvas.FillRoundedRectAA(56.0, 56.0, 368.0, 344.0, 18.0, draw2d.Rgba(68, 72, 82, 255))
+	var lcdBuf: Array[U32, 23040] = Array.Zero()
+	// SAFETY: `lcdBuf` is a live stack array of `160 * 144` `U32` elements for this function scope.
+	let lcdSlice = unsafe { draw2d.MutSlice[U32].FromRaw(lcdBuf.AsPtr(), lcdBuf.Len()) }
+	var lcd = draw2d.SurfaceRgba.New(lcdSlice, 160, 144)
+	lcd.Clear(draw2d.Rgba(155, 188, 15, 255))
+	lcd.FillRect(16, 20, 24, 24, draw2d.Rgba(15, 56, 15, 255))
+	lcd.FillCircle(96, 72, 14, draw2d.Rgba(48, 98, 48, 255))
+	lcd.DrawText(8, 120, "POCKET ARCADE", draw2d.Rgba(15, 56, 15, 255), 1)
+	canvas.BlitScaledNearest(80, 84, 320, 288, lcd)
+
+	// D-Pad + AA triangle arrows
+	canvas.FillRoundedRectAA(108.0, 456.0, 44.0, 128.0, 8.0, draw2d.Rgba(42, 46, 54, 255))
+	canvas.FillRoundedRectAA(66.0, 498.0, 128.0, 44.0, 8.0, draw2d.Rgba(42, 46, 54, 255))
+	canvas.FillTriangleAA(130.0, 464.0, 120.0, 480.0, 140.0, 480.0, draw2d.Rgba(95, 100, 112, 255))
+	canvas.FillTriangleAA(130.0, 576.0, 120.0, 560.0, 140.0, 560.0, draw2d.Rgba(95, 100, 112, 255))
+
+	// A / B buttons with anti-aliased outlines
+	canvas.FillCircleAA(388.0, 492.0, 30.0, draw2d.Rgba(168, 36, 82, 255))
+	canvas.StrokeCircleAA(388.0, 492.0, 30.0, 2.5, draw2d.Rgba(28, 30, 34, 255))
+	canvas.FillCircleAA(316.0, 544.0, 30.0, draw2d.Rgba(168, 36, 82, 255))
+	canvas.StrokeCircleAA(316.0, 544.0, 30.0, 2.5, draw2d.Rgba(28, 30, 34, 255))
+
+	// SELECT / START capsule buttons
+	canvas.FillRoundedRectAA(154.0, 628.0, 68.0, 22.0, 11.0, draw2d.Rgba(88, 92, 102, 255))
+	canvas.StrokeRoundedRectAA(154.0, 628.0, 68.0, 22.0, 11.0, 2.0, draw2d.Rgba(28, 30, 34, 255))
+	canvas.FillRoundedRectAA(258.0, 628.0, 68.0, 22.0, 11.0, draw2d.Rgba(88, 92, 102, 255))
+	canvas.StrokeRoundedRectAA(258.0, 628.0, 68.0, 22.0, 11.0, 2.0, draw2d.Rgba(28, 30, 34, 255))
+
+	// 6 diagonal speaker slits with smooth AA edges
+	var i = 0
+	for i < 6 {
+		let sx = 304.0 + i as F64 * 20.0
+		canvas.DrawLineAA(sx, 718.0, sx + 30.0, 678.0, 4.0, draw2d.Rgba(42, 46, 54, 255))
+		i += 1
+	}
+
+	// Example 4x4 grayscale alpha mask glyph blit (replace with `lin-community/font` bitmap output)
+	let badgeMask: Array[U8, 16] = [0u8, 128u8, 128u8, 0u8, 128u8, 255u8, 255u8, 128u8, 128u8, 255u8, 255u8, 128u8, 0u8, 128u8, 128u8, 0u8]
+	canvas.BlitAlphaMask(82, 66, badgeMask.AsSlice(), 4, 4, draw2d.Rgba(220, 60, 60, 255))
+
+	let ppm = canvas.ToPpmP6()
+	Println("Rendered pocket UI PPM P6 bytes: ${ppm.Len()}")
+	0
+}

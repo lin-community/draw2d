@@ -1,0 +1,504 @@
+// --- `@NoGC` RGB565 Surface (`MutSlice[U16]`) ---
+
+/// Zero-GC 2D software surface over caller-owned `RGB565` (`MutSlice[U16]`) memory.
+pub struct Surface565 {
+	buf: MutSlice[U16]
+	width: I64
+	height: I64
+	stride: I64
+	clip: ClipRect
+}
+
+def Surface565 {
+	/// Creates an `RGB565` surface over `buf` with tight row stride (`stride == width`).
+	@NoGC
+	pub fun New(buf: MutSlice[U16], width: I64, height: I64) -> Surface565 {
+		Surface565.NewWithStride(buf, width, height, width)
+	}
+
+	/// Creates an `RGB565` surface over `buf` with custom `stride` (pixels per row, `stride >= width`).
+	@NoGC
+	pub fun NewWithStride(buf: MutSlice[U16], width: I64, height: I64, stride: I64) -> Surface565 {
+		let validH = ComputeValidHeight(buf.Len(), width, height, stride)
+		let validW = if validH > 0 { width } else { 0 }
+		let validS = if validH > 0 { stride } else { 0 }
+		Surface565{
+			buf: buf
+			width: validW
+			height: validH
+			stride: validS
+			clip: ClipRect.New(0, 0, validW, validH)
+		}
+	}
+
+	/// Creates an `RGB565` surface directly from raw pointer `ptr` and element count `len`.
+	// SAFETY: caller guarantees `ptr` is valid for reads/writes of `len` `U16` elements for the surface's lifetime.
+	@NoGC
+	pub unsafe fun FromRaw(ptr: *U16, len: I64, width: I64, height: I64) -> Surface565 {
+		// SAFETY: preconditions are forwarded from `Surface565.FromRaw`.
+		let slice = unsafe { MutSlice[U16].FromRaw(ptr, len) }
+		Surface565.New(slice, width, height)
+	}
+
+	@NoGC
+	pub fun Width(self) -> I64 {
+		self.width
+	}
+
+	@NoGC
+	pub fun Height(self) -> I64 {
+		self.height
+	}
+
+	@NoGC
+	pub fun Stride(self) -> I64 {
+		self.stride
+	}
+
+	@NoGC
+	pub fun Buffer(self) -> MutSlice[U16] {
+		self.buf
+	}
+
+	@NoGC
+	pub fun Bounds(self) -> ClipRect {
+		ClipRect.New(0, 0, self.width, self.height)
+	}
+
+	@NoGC
+	pub fun Clip(self) -> ClipRect {
+		self.clip
+	}
+
+	/// Sets the active clipping rectangle (automatically clamped to surface bounds).
+	@NoGC
+	pub fun SetClip(var self, rect: ClipRect) {
+		self.clip = self.Bounds().Intersect(rect)
+	}
+
+	/// Resets the clipping rectangle to the full surface bounds `(0, 0, width, height)`.
+	@NoGC
+	pub fun ResetClip(var self) {
+		self.clip = self.Bounds()
+	}
+
+	/// Returns a shallow view with its clip intersected with `rect`.
+	@NoGC
+	pub fun WithClip(self, rect: ClipRect) -> Surface565 {
+		Surface565{
+			buf: self.buf
+			width: self.width
+			height: self.height
+			stride: self.stride
+			clip: self.clip.Intersect(rect)
+		}
+	}
+
+	/// Fills the active clip region with `color`.
+	@NoGC
+	pub fun Clear(var self, color: U16) {
+		self.FillRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, color)
+	}
+
+	/// Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
+	@NoGC
+	pub fun ClearAll(var self, color: U16) {
+		if self.width <= 0 || self.height <= 0 { return }
+		let ptr = self.buf.AsPtr()
+		var y = 0
+		for y < self.height {
+			let base = y * self.stride
+			var x = 0
+			for x < self.width {
+				// SAFETY: `0 <= y < self.height` and `0 <= x < self.width` within validated surface buffer.
+				unsafe {
+					ptr[base + x] = color
+				}
+				x += 1
+			}
+			y += 1
+		}
+	}
+
+	/// Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
+	@NoGC
+	pub fun SetPixel(var self, x: I64, y: I64, color: U16) {
+		if !self.clip.Contains(x, y) { return }
+		let ptr = self.buf.AsPtr()
+		// SAFETY: `self.clip` is always clamped to `(0, 0, self.width, self.height)`.
+		unsafe {
+			ptr[y * self.stride + x] = color
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `0u16` if `(x, y)` is outside surface bounds.
+	@NoGC
+	pub fun GetPixel(self, x: I64, y: I64) -> U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u16 }
+		let ptr = self.buf.AsPtr()
+		// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
+		unsafe {
+			ptr[y * self.stride + x]
+		}
+	}
+
+	/// Reads the pixel at `(x, y)`, returning `Option.None` if out of surface bounds.
+	@NoGC
+	pub fun TryGetPixel(self, x: I64, y: I64) -> ?U16 {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return Option[U16].None
+		}
+		let ptr = self.buf.AsPtr()
+		// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
+		let v = unsafe { ptr[y * self.stride + x] }
+		Option[U16].Some(v)
+	}
+
+	/// Draws a clipped horizontal span `[x, x + w)` at row `y`.
+	@NoGC
+	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U16) {
+		if w <= 0 || self.clip.IsEmpty() { return }
+		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		let x0 = MaxI64(x, self.clip.x)
+		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
+		if x0 >= x1 { return }
+		let ptr = self.buf.AsPtr()
+		let base = y * self.stride
+		var col = x0
+		for col < x1 {
+			// SAFETY: `y` and `col` are clamped to `self.clip` which lies inside surface bounds.
+			unsafe {
+				ptr[base + col] = color
+			}
+			col += 1
+		}
+	}
+
+	/// Draws a clipped vertical span `[y, y + h)` at column `x`.
+	@NoGC
+	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U16) {
+		if h <= 0 || self.clip.IsEmpty() { return }
+		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		let y0 = MaxI64(y, self.clip.y)
+		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
+		if y0 >= y1 { return }
+		let ptr = self.buf.AsPtr()
+		var idx = y0 * self.stride + x
+		var row = y0
+		for row < y1 {
+			// SAFETY: `row` and `x` are clamped to `self.clip` which lies inside surface bounds.
+			unsafe {
+				ptr[idx] = color
+			}
+			idx += self.stride
+			row += 1
+		}
+	}
+
+	/// Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)` inclusive.
+	@NoGC
+	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16) {
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if y0 == y1 {
+			self.HLine(MinI64(x0, x1), y0, AbsI64(x1 - x0) + 1, color)
+			return
+		}
+		if x0 == x1 {
+			self.VLine(x0, MinI64(y0, y1), AbsI64(y1 - y0) + 1, color)
+			return
+		}
+		var cx = x0
+		var cy = y0
+		let dx = AbsI64(x1 - x0)
+		let sx = if x0 < x1 { 1 } else { -1 }
+		let dy = -AbsI64(y1 - y0)
+		let sy = if y0 < y1 { 1 } else { -1 }
+		var err = dx + dy
+		for {
+			self.SetPixel(cx, cy, color)
+			if cx == x1 && cy == y1 { break }
+			let e2 = err * 2
+			if e2 >= dy {
+				err += dy
+				cx += sx
+			}
+			if e2 <= dx {
+				err += dx
+				cy += sy
+			}
+		}
+	}
+
+	/// Draws a 1px rectangle outline `[x, x + w) x [y, y + h)` without double-plotting corners.
+	@NoGC
+	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		if w == 1 {
+			self.VLine(x, y, h, color)
+			return
+		}
+		if h == 1 {
+			self.HLine(x, y, w, color)
+			return
+		}
+		self.HLine(x, y, w, color)
+		self.HLine(x, y + h - 1, w, color)
+		if h > 2 {
+			self.VLine(x, y + 1, h - 2, color)
+			self.VLine(x + w - 1, y + 1, h - 2, color)
+		}
+	}
+
+	/// Fills axis-aligned rectangle `[x, x + w) x [y, y + h)` clipped against `self.clip`.
+	@NoGC
+	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() { return }
+		let ptr = self.buf.AsPtr()
+		let x1 = area.x + area.w
+		let y1 = area.y + area.h
+		var row = area.y
+		for row < y1 {
+			let base = row * self.stride
+			var col = area.x
+			for col < x1 {
+				// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
+				unsafe {
+					ptr[base + col] = color
+				}
+				col += 1
+			}
+			row += 1
+		}
+	}
+
+	/// Draws a 1px rounded rectangle outline with corner radius `r`.
+	@NoGC
+	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.DrawRect(x, y, w, h, color)
+			return
+		}
+		let straightW = w - 2 * rad
+		let straightH = h - 2 * rad
+		self.HLine(x + rad, y, straightW, color)
+		self.HLine(x + rad, y + h - 1, straightW, color)
+		self.VLine(x, y + rad, straightH, color)
+		self.VLine(x + w - 1, y + rad, straightH, color)
+
+		let xL = x + rad
+		let xR = x + w - 1 - rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		var ox = 1
+		var oy = rad
+		var d = 1 - rad
+		if d < 0 {
+			d += 3
+		} else {
+			d += 5 - 2 * rad
+			oy -= 1
+		}
+		for ox <= oy {
+			self.SetPixel(xL - ox, yT - oy, color)
+			self.SetPixel(xR + ox, yT - oy, color)
+			self.SetPixel(xL - ox, yB + oy, color)
+			self.SetPixel(xR + ox, yB + oy, color)
+			if ox != oy {
+				self.SetPixel(xL - oy, yT - ox, color)
+				self.SetPixel(xR + oy, yT - ox, color)
+				self.SetPixel(xL - oy, yB + ox, color)
+				self.SetPixel(xR + oy, yB + ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	/// Fills a rounded rectangle `[x, x + w) x [y, y + h)` with corner radius `r`.
+	@NoGC
+	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
+		if w <= 0 || h <= 0 { return }
+		let rad = ClampCornerRadius(w, h, r)
+		if rad <= 0 {
+			self.FillRect(x, y, w, h, color)
+			return
+		}
+		let xL = x + rad
+		let yT = y + rad
+		let yB = y + h - 1 - rad
+		let innerW = w - 2 * rad
+		self.FillRect(x, y + rad, w, h - 2 * rad, color)
+
+		var ox = 0
+		var oy = rad
+		var d = 1 - rad
+		for ox <= oy {
+			if ox > 0 && ox < oy {
+				self.HLine(xL - oy, yT - ox, innerW + 2 * oy, color)
+				self.HLine(xL - oy, yB + ox, innerW + 2 * oy, color)
+			}
+			if ox > 0 && ox == oy {
+				self.HLine(xL - ox, yT - ox, innerW + 2 * ox, color)
+				self.HLine(xL - ox, yB + ox, innerW + 2 * ox, color)
+			}
+			if d < 0 {
+				d += 2 * ox + 3
+			} else {
+				if oy > ox {
+					self.HLine(xL - ox, yT - oy, innerW + 2 * ox, color)
+					self.HLine(xL - ox, yB + oy, innerW + 2 * ox, color)
+				}
+				d += 2 * (ox - oy) + 5
+				oy -= 1
+			}
+			ox += 1
+		}
+	}
+
+	/// Draws a midpoint circle outline centered at `(cx, cy)` with radius `r`.
+	@NoGC
+	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x == 0 {
+				self.SetPixel(cx, cy + y, color)
+				self.SetPixel(cx, cy - y, color)
+				self.SetPixel(cx + y, cy, color)
+				self.SetPixel(cx - y, cy, color)
+			} else if x == y {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+			} else {
+				self.SetPixel(cx + x, cy + y, color)
+				self.SetPixel(cx - x, cy + y, color)
+				self.SetPixel(cx + x, cy - y, color)
+				self.SetPixel(cx - x, cy - y, color)
+				self.SetPixel(cx + y, cy + x, color)
+				self.SetPixel(cx - y, cy + x, color)
+				self.SetPixel(cx + y, cy - x, color)
+				self.SetPixel(cx - y, cy - x, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	/// Fills a midpoint circle centered at `(cx, cy)` with radius `r` using non-overlapping scanlines.
+	@NoGC
+	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
+		if r < 0 { return }
+		if r == 0 {
+			self.SetPixel(cx, cy, color)
+			return
+		}
+		self.HLine(cx - r, cy, 2 * r + 1, color)
+		var x = 0
+		var y = r
+		var d = 1 - r
+		for x <= y {
+			if x > 0 && x < y {
+				self.HLine(cx - y, cy + x, 2 * y + 1, color)
+				self.HLine(cx - y, cy - x, 2 * y + 1, color)
+			}
+			if x > 0 && x == y {
+				self.HLine(cx - x, cy + x, 2 * x + 1, color)
+				self.HLine(cx - x, cy - x, 2 * x + 1, color)
+			}
+			if d < 0 {
+				d += 2 * x + 3
+			} else {
+				if y > x {
+					self.HLine(cx - x, cy + y, 2 * x + 1, color)
+					self.HLine(cx - x, cy - y, 2 * x + 1, color)
+				}
+				d += 2 * (x - y) + 5
+				y -= 1
+			}
+			x += 1
+		}
+	}
+
+	/// Draws a 1px triangle outline connecting `(x0, y0)`, `(x1, y1)`, and `(x2, y2)`.
+	@NoGC
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		self.DrawLine(x0, y0, x1, y1, color)
+		self.DrawLine(x1, y1, x2, y2, color)
+		self.DrawLine(x2, y2, x0, y0, color)
+	}
+
+	/// Fills the triangle `(x0, y0)-(x1, y1)-(x2, y2)` using clipped integer half-space edge functions.
+	@NoGC
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
+		if self.clip.IsEmpty() { return }
+		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
+		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
+		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
+		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
+		if minX > maxX || minY > maxY { return }
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if area == 0 {
+			self.DrawLine(x0, y0, x1, y1, color)
+			self.DrawLine(x1, y1, x2, y2, color)
+			self.DrawLine(x2, y2, x0, y0, color)
+			return
+		}
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0 { x1 } else { x2 }
+		let by = if area > 0 { y1 } else { y2 }
+		let cx = if area > 0 { x2 } else { x1 }
+		let cy = if area > 0 { y2 } else { y1 }
+		let dx01 = bx - ax
+		let dy01 = by - ay
+		let dx12 = cx - bx
+		let dy12 = cy - by
+		let dx20 = ax - cx
+		let dy20 = ay - cy
+
+		let ptr = self.buf.AsPtr()
+		var py = minY
+		for py <= maxY {
+			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
+			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
+			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
+			let rowBase = py * self.stride
+			var px = minX
+			for px <= maxX {
+				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
+					// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
+					unsafe {
+						ptr[rowBase + px] = color
+					}
+				}
+				e01 -= dy01
+				e12 -= dy12
+				e20 -= dy20
+				px += 1
+			}
+			py += 1
+		}
+	}
+}
