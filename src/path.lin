@@ -1,4 +1,5 @@
 // --- Reusable 2D Path Builder ---
+@file:When(BuildTarget.HAS_GC)
 
 /// Reusable integer 2D path point buffer storing interleaved `(x, y)` coordinates.
 /// Reuse via `Clear()` to avoid per-frame point list allocations.

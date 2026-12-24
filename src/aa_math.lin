@@ -62,19 +62,15 @@ fun ClampCoordHi(v: F64, clipLo: I64, clipHi: I64) -> I64 {
 fun WriteSolidSpanUnchecked(ptr: *U32, rowBase: I64, x0: I64, x1: I64, color: U32, baseA: I64) {
 	if x0 >= x1 { return }
 	if baseA >= 255 {
-		var x = x0
-		let end4 = x1 - 3
-		for x < end4 {
-			let idx = rowBase + x
-			// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds and `x + 3 < x1`.
+		let count = x1 - x0
+		if count >= 4 {
+			// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds.
 			unsafe {
-				ptr[idx] = color
-				ptr[idx + 1] = color
-				ptr[idx + 2] = color
-				ptr[idx + 3] = color
+				FillU32SpanPtrSimd(ptr + (rowBase + x0), count, color)
 			}
-			x += 4
+			return
 		}
+		var x = x0
 		for x < x1 {
 			// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds.
 			unsafe {

@@ -102,16 +102,18 @@ def SurfaceRgba {
 	pub fun ClearAll(var self, color: U32) {
 		if self.width <= 0 || self.height <= 0 { return }
 		let ptr = self.buf.AsPtr()
+		if self.width == self.stride {
+			// SAFETY: tightly packed validated surface holds `width * height` `U32` elements.
+			unsafe {
+				FillU32SpanPtrSimd(ptr, self.width * self.height, color)
+			}
+			return
+		}
 		var y = 0
 		for y < self.height {
-			let base = y * self.stride
-			var x = 0
-			for x < self.width {
-				// SAFETY: `0 <= y < self.height` and `0 <= x < self.width` within validated surface buffer.
-				unsafe {
-					ptr[base + x] = color
-				}
-				x += 1
+			// SAFETY: `0 <= y < self.height` and `self.width` elements lie within row stride.
+			unsafe {
+				FillU32SpanPtrSimd(ptr + y * self.stride, self.width, color)
 			}
 			y += 1
 		}
@@ -174,13 +176,9 @@ def SurfaceRgba {
 		if x0 >= x1 { return }
 		let ptr = self.buf.AsPtr()
 		let base = y * self.stride
-		var col = x0
-		for col < x1 {
-			// SAFETY: `y` and `col` are clamped to `self.clip` which lies inside surface bounds.
-			unsafe {
-				ptr[base + col] = color
-			}
-			col += 1
+		// SAFETY: `y` and `[x0, x1)` are clamped to `self.clip` which lies inside surface bounds.
+		unsafe {
+			FillU32SpanPtrSimd(ptr + (base + x0), x1 - x0, color)
 		}
 	}
 
@@ -262,18 +260,19 @@ def SurfaceRgba {
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
 		if area.IsEmpty() { return }
 		let ptr = self.buf.AsPtr()
-		let x1 = area.x + area.w
+		if area.w == self.stride {
+			// SAFETY: `area` is clamped to `self.clip` and full stride allows contiguous fill.
+			unsafe {
+				FillU32SpanPtrSimd(ptr + area.y * self.stride, area.w * area.h, color)
+			}
+			return
+		}
 		let y1 = area.y + area.h
 		var row = area.y
 		for row < y1 {
-			let base = row * self.stride
-			var col = area.x
-			for col < x1 {
-				// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
-				unsafe {
-					ptr[base + col] = color
-				}
-				col += 1
+			// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
+			unsafe {
+				FillU32SpanPtrSimd(ptr + (row * self.stride + area.x), area.w, color)
 			}
 			row += 1
 		}

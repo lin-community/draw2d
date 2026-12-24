@@ -1,4 +1,5 @@
 // --- PPM (Netpbm P3 ASCII & P6 Binary) Snapshot / Debug Exporters ---
+@file:When(BuildTarget.HAS_GC)
 
 @NoGC
 fun PpmP6EstimateBytes(w: I64, h: I64) -> I64 {

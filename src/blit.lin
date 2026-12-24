@@ -1,5 +1,14 @@
 // --- `@NoGC` Blitting, Alpha Mask Glyph Blending & Scaled Blit ---
 
+@NoGC
+fun RangesOverlap(aStart: USize, aLen: USize, bStart: USize, bLen: USize) -> Bool {
+	if aStart <= bStart {
+		bStart - aStart < aLen
+	} else {
+		aStart - bStart < bLen
+	}
+}
+
 def Surface565 {
 	/// Copies `src` onto `self` with top-left at `(dstX, dstY)` (clipping both source and destination, overlap-safe).
 	@NoGC
@@ -25,21 +34,46 @@ def Surface565 {
 		let copyH = dstArea.h
 		let dstPtr = self.buf.AsPtr()
 		let srcPtr = src.buf.AsPtr()
-		let revY = dstArea.y > sY0
-		let revX = dstArea.x > sX0
+		let dAddr = dstPtr as USize
+		let sAddr = srcPtr as USize
+		let mayAlias = RangesOverlap(dAddr, (self.buf.Len() * 2) as USize, sAddr, (src.buf.Len() * 2) as USize)
+		let rowBytes = copyW * 2
+		if !mayAlias && copyW == self.stride && copyW == src.stride {
+			let dStart = dstArea.y * self.stride + dstArea.x
+			let sStart = sY0 * src.stride + sX0
+			// SAFETY: `dst` and `src` are non-overlapping and clamped to validated bounds.
+			unsafe {
+				CopyBytesPtrSimd((dstPtr + dStart) as *U8, (srcPtr + sStart) as *U8, rowBytes * copyH)
+			}
+			return
+		}
+		let dFirstAddr = dAddr + ((dstArea.y * self.stride + dstArea.x) * 2) as USize
+		let sFirstAddr = sAddr + ((sY0 * src.stride + sX0) * 2) as USize
+		if mayAlias && dFirstAddr == sFirstAddr && self.stride == src.stride { return }
+		let revY = mayAlias && dFirstAddr > sFirstAddr
 		var r = 0
 		for r < copyH {
 			let ry = if revY { copyH - 1 - r } else { r }
 			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
 			let sBase = (sY0 + ry) * src.stride + sX0
-			var c = 0
-			for c < copyW {
-				let cx = if revX { copyW - 1 - c } else { c }
-				// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+			let rowDAddr = dAddr + (dBase * 2) as USize
+			let rowSAddr = sAddr + (sBase * 2) as USize
+			if !mayAlias || !RangesOverlap(rowDAddr, rowBytes as USize, rowSAddr, rowBytes as USize) {
+				// SAFETY: row ranges are non-overlapping and clamped to validated `dstArea` and `validSrc` bounds.
 				unsafe {
-					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+					CopyBytesPtrSimd((dstPtr + dBase) as *U8, (srcPtr + sBase) as *U8, rowBytes)
 				}
-				c += 1
+			} else {
+				let revX = rowDAddr > rowSAddr
+				var c = 0
+				for c < copyW {
+					let cx = if revX { copyW - 1 - c } else { c }
+					// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+					unsafe {
+						dstPtr[dBase + cx] = srcPtr[sBase + cx]
+					}
+					c += 1
+				}
 			}
 			r += 1
 		}
@@ -179,21 +213,46 @@ def SurfaceRgba {
 		let copyH = dstArea.h
 		let dstPtr = self.buf.AsPtr()
 		let srcPtr = src.buf.AsPtr()
-		let revY = dstArea.y > sY0
-		let revX = dstArea.x > sX0
+		let dAddr = dstPtr as USize
+		let sAddr = srcPtr as USize
+		let mayAlias = RangesOverlap(dAddr, (self.buf.Len() * 4) as USize, sAddr, (src.buf.Len() * 4) as USize)
+		let rowBytes = copyW * 4
+		if !mayAlias && copyW == self.stride && copyW == src.stride {
+			let dStart = dstArea.y * self.stride + dstArea.x
+			let sStart = sY0 * src.stride + sX0
+			// SAFETY: `dst` and `src` are non-overlapping and clamped to validated bounds.
+			unsafe {
+				CopyBytesPtrSimd((dstPtr + dStart) as *U8, (srcPtr + sStart) as *U8, rowBytes * copyH)
+			}
+			return
+		}
+		let dFirstAddr = dAddr + ((dstArea.y * self.stride + dstArea.x) * 4) as USize
+		let sFirstAddr = sAddr + ((sY0 * src.stride + sX0) * 4) as USize
+		if mayAlias && dFirstAddr == sFirstAddr && self.stride == src.stride { return }
+		let revY = mayAlias && dFirstAddr > sFirstAddr
 		var r = 0
 		for r < copyH {
 			let ry = if revY { copyH - 1 - r } else { r }
 			let dBase = (dstArea.y + ry) * self.stride + dstArea.x
 			let sBase = (sY0 + ry) * src.stride + sX0
-			var c = 0
-			for c < copyW {
-				let cx = if revX { copyW - 1 - c } else { c }
-				// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+			let rowDAddr = dAddr + (dBase * 4) as USize
+			let rowSAddr = sAddr + (sBase * 4) as USize
+			if !mayAlias || !RangesOverlap(rowDAddr, rowBytes as USize, rowSAddr, rowBytes as USize) {
+				// SAFETY: row ranges are non-overlapping and clamped to validated `dstArea` and `validSrc` bounds.
 				unsafe {
-					dstPtr[dBase + cx] = srcPtr[sBase + cx]
+					CopyBytesPtrSimd((dstPtr + dBase) as *U8, (srcPtr + sBase) as *U8, rowBytes)
 				}
-				c += 1
+			} else {
+				let revX = rowDAddr > rowSAddr
+				var c = 0
+				for c < copyW {
+					let cx = if revX { copyW - 1 - c } else { c }
+					// SAFETY: `dstArea` and `validSrc` are clamped to destination and source bounds respectively.
+					unsafe {
+						dstPtr[dBase + cx] = srcPtr[sBase + cx]
+					}
+					c += 1
+				}
 			}
 			r += 1
 		}

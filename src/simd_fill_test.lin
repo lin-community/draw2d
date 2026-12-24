@@ -1,0 +1,429 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun ResetPatternBytes(var buf: Array[U8, 320]) {
+	var i = 0
+	for i < 320 {
+		buf[i] = (i * 37 + 13 & 0xff) as U8
+		i += 1
+	}
+}
+
+@Test
+fun TestSimdFillRgbaSpanEquivalenceAndGuards(t: ^testing.Test) {
+	let widths: Array[I64, 11] = [0, 1, 3, 4, 5, 15, 16, 17, 63, 64, 65]
+	let offsets: Array[I64, 7] = [0, 1, 2, 3, 5, 15, 17]
+	let r: U8 = 0x12u8
+	let g: U8 = 0x34u8
+	let b: U8 = 0x56u8
+	let a: U8 = 0xabu8
+
+	var oi = 0
+	for oi < offsets.Len() {
+		let off = offsets[oi]
+		var wi = 0
+		for wi < widths.Len() {
+			let w = widths[wi]
+			var actual: Array[U8, 320] = Array.Zero()
+			var expected: Array[U8, 320] = Array.Zero()
+			ResetPatternBytes(var actual)
+			ResetPatternBytes(var expected)
+
+			// Scalar reference
+			var p = 0
+			for p < w {
+				let base = off + p * 4
+				expected[base] = r
+				expected[base + 1] = g
+				expected[base + 2] = b
+				expected[base + 3] = a
+				p += 1
+			}
+
+			let slice = unsafe { MutSlice[U8].FromRaw(actual.AsPtr(), actual.Len()) }
+			FillRgbaSpanSimd(slice, off, w, r, g, b, a)
+
+			var i = 0
+			for i < 320 {
+				t.Equal(actual[i], expected[i])
+				i += 1
+			}
+			wi += 1
+		}
+		oi += 1
+	}
+
+	// Out-of-bounds and negative guards must not touch buffer
+	var guard: Array[U8, 320] = Array.Zero()
+	var snap: Array[U8, 320] = Array.Zero()
+	ResetPatternBytes(var guard)
+	ResetPatternBytes(var snap)
+	let gSlice = unsafe { MutSlice[U8].FromRaw(guard.AsPtr(), guard.Len()) }
+	FillRgbaSpanSimd(gSlice, -1, 4, 0xffu8, 0xffu8, 0xffu8, 0xffu8)
+	FillRgbaSpanSimd(gSlice, 320, 1, 0xffu8, 0xffu8, 0xffu8, 0xffu8)
+	FillRgbaSpanSimd(gSlice, 317, 1, 0xffu8, 0xffu8, 0xffu8, 0xffu8)
+	FillRgbaSpanSimd(gSlice, 0, -5, 0xffu8, 0xffu8, 0xffu8, 0xffu8)
+	var i = 0
+	for i < 320 {
+		t.Equal(guard[i], snap[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestSimdFillRgb565SpanEquivalenceAndGuards(t: ^testing.Test) {
+	let widths: Array[I64, 11] = [0, 1, 3, 4, 5, 15, 16, 17, 63, 64, 65]
+	let offsets: Array[I64, 7] = [0, 1, 2, 3, 5, 15, 17]
+	let lo: U8 = 0x5au8
+	let hi: U8 = 0xc3u8
+
+	var oi = 0
+	for oi < offsets.Len() {
+		let off = offsets[oi]
+		var wi = 0
+		for wi < widths.Len() {
+			let w = widths[wi]
+			var actual: Array[U8, 320] = Array.Zero()
+			var expected: Array[U8, 320] = Array.Zero()
+			ResetPatternBytes(var actual)
+			ResetPatternBytes(var expected)
+
+			var p = 0
+			for p < w {
+				let base = off + p * 2
+				expected[base] = lo
+				expected[base + 1] = hi
+				p += 1
+			}
+
+			let slice = unsafe { MutSlice[U8].FromRaw(actual.AsPtr(), actual.Len()) }
+			FillRgb565SpanSimd(slice, off, w, lo, hi)
+
+			var i = 0
+			for i < 320 {
+				t.Equal(actual[i], expected[i])
+				i += 1
+			}
+			wi += 1
+		}
+		oi += 1
+	}
+
+	var guard: Array[U8, 320] = Array.Zero()
+	var snap: Array[U8, 320] = Array.Zero()
+	ResetPatternBytes(var guard)
+	ResetPatternBytes(var snap)
+	let gSlice = unsafe { MutSlice[U8].FromRaw(guard.AsPtr(), guard.Len()) }
+	FillRgb565SpanSimd(gSlice, -2, 4, 0xffu8, 0xffu8)
+	FillRgb565SpanSimd(gSlice, 321, 1, 0xffu8, 0xffu8)
+	FillRgb565SpanSimd(gSlice, 319, 1, 0xffu8, 0xffu8)
+	var i = 0
+	for i < 320 {
+		t.Equal(guard[i], snap[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestSimdCopyBytesSpanEquivalenceAndGuards(t: ^testing.Test) {
+	let lengths: Array[I64, 11] = [0, 1, 3, 4, 5, 15, 16, 17, 63, 64, 65]
+	let offsets: Array[I64, 6] = [0, 1, 2, 3, 7, 15]
+	var srcArr: Array[U8, 320] = Array.Zero()
+	var k = 0
+	for k < 320 {
+		srcArr[k] = (k * 53 + 29 & 0xff) as U8
+		k += 1
+	}
+
+	var oi = 0
+	for oi < offsets.Len() {
+		let dOff = offsets[oi]
+		let sOff = offsets[(oi + 2) % offsets.Len()]
+		var li = 0
+		for li < lengths.Len() {
+			let n = lengths[li]
+			var actual: Array[U8, 320] = Array.Zero()
+			var expected: Array[U8, 320] = Array.Zero()
+			ResetPatternBytes(var actual)
+			ResetPatternBytes(var expected)
+
+			var j = 0
+			for j < n {
+				expected[dOff + j] = srcArr[sOff + j]
+				j += 1
+			}
+
+			let dstSlice = unsafe { MutSlice[U8].FromRaw(actual.AsPtr(), actual.Len()) }
+			CopyBytesSpanSimd(dstSlice, dOff, srcArr.AsSlice(), sOff, n)
+
+			var i = 0
+			for i < 320 {
+				t.Equal(actual[i], expected[i])
+				i += 1
+			}
+			li += 1
+		}
+		oi += 1
+	}
+
+	var guard: Array[U8, 320] = Array.Zero()
+	var snap: Array[U8, 320] = Array.Zero()
+	ResetPatternBytes(var guard)
+	ResetPatternBytes(var snap)
+	let gSlice = unsafe { MutSlice[U8].FromRaw(guard.AsPtr(), guard.Len()) }
+	CopyBytesSpanSimd(gSlice, -1, srcArr.AsSlice(), 0, 16)
+	CopyBytesSpanSimd(gSlice, 0, srcArr.AsSlice(), -1, 16)
+	CopyBytesSpanSimd(gSlice, 310, srcArr.AsSlice(), 0, 16)
+	CopyBytesSpanSimd(gSlice, 0, srcArr.AsSlice(), 310, 16)
+	var i = 0
+	for i < 320 {
+		t.Equal(guard[i], snap[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
+	let widths: Array[I64, 11] = [0, 1, 3, 4, 5, 15, 16, 17, 63, 64, 65]
+	let clipXs: Array[I64, 5] = [0, 1, 2, 3, 7]
+	let surfW = 80
+	let surfStride = 85
+	let surfH = 8
+	let total = surfStride * surfH
+
+	let bg32 = 0x112233ffu32
+	let fg32 = 0xaabbccffu32
+	let bg16 = 0x1234u16
+	let fg16 = 0xbeefu16
+
+	var ci = 0
+	for ci < clipXs.Len() {
+		let cx = clipXs[ci]
+		var wi = 0
+		for wi < widths.Len() {
+			let w = widths[wi]
+
+			// SurfaceRgba: FillRect, HLine, Clear
+			var buf32: List[U32] = List[U32].WithCapacity(total)
+			FillRgbaPixels(var buf32, bg32, total)
+			fixed (buf32) {
+				var s = unsafe { SurfaceRgba.FromRaw(buf32.AsPtr(), buf32.Len(), surfW, surfH) }
+				s = SurfaceRgba.NewWithStride(unsafe { MutSlice[U32].FromRaw(buf32.AsPtr(), buf32.Len()) }, surfW, surfH, surfStride)
+				s.SetClip(ClipRect.New(cx, 1, w, 3))
+				s.FillRect(0, 0, surfW, surfH, fg32)
+				s.SetClip(ClipRect.New(cx, 5, w, 1))
+				s.HLine(0, 5, surfW, 0x556677ffu32)
+
+				let clipEnd = MinI64(cx + w, surfW)
+				var y = 0
+				for y < surfH {
+					var x = 0
+					for x < surfW {
+						let got = s.GetPixel(x, y)
+						let exp = if y >= 1 && y < 4 && x >= cx && x < clipEnd {
+							fg32
+						} else if y == 5 && x >= cx && x < clipEnd {
+							0x556677ffu32
+						} else {
+							bg32
+						}
+						t.Equal(got, exp)
+						x += 1
+					}
+					y += 1
+				}
+			}
+
+			// Verify stride padding untouched
+			var y = 0
+			for y < surfH {
+				var x = surfW
+				for x < surfStride {
+					t.Equal(buf32[y * surfStride + x], bg32)
+					x += 1
+				}
+				y += 1
+			}
+
+			// Surface565: FillRect, HLine, Clear
+			var buf16: List[U16] = List[U16].WithCapacity(total)
+			Fill565Pixels(var buf16, bg16, total)
+			fixed (buf16) {
+				var s = Surface565.NewWithStride(unsafe { MutSlice[U16].FromRaw(buf16.AsPtr(), buf16.Len()) }, surfW, surfH, surfStride)
+				s.SetClip(ClipRect.New(cx, 1, w, 3))
+				s.FillRect(0, 0, surfW, surfH, fg16)
+				s.SetClip(ClipRect.New(cx, 5, w, 1))
+				s.HLine(0, 5, surfW, 0x5678u16)
+
+				let clipEnd = MinI64(cx + w, surfW)
+				var ry = 0
+				for ry < surfH {
+					var rx = 0
+					for rx < surfW {
+						let got = s.GetPixel(rx, ry)
+						let exp = if ry >= 1 && ry < 4 && rx >= cx && rx < clipEnd {
+							fg16
+						} else if ry == 5 && rx >= cx && rx < clipEnd {
+							0x5678u16
+						} else {
+							bg16
+						}
+						t.Equal(got, exp)
+						rx += 1
+					}
+					ry += 1
+				}
+			}
+
+			// Verify stride padding untouched
+			y = 0
+			for y < surfH {
+				var x = surfW
+				for x < surfStride {
+					t.Equal(buf16[y * surfStride + x], bg16)
+					x += 1
+				}
+				y += 1
+			}
+			wi += 1
+		}
+		ci += 1
+	}
+
+	// Self-blit overlap tests (right, left, down, up) on SurfaceRgba
+	let ow = 32
+	let oh = 16
+	var orig: List[U32] = List[U32].WithCapacity(ow * oh)
+	var yy = 0
+	for yy < oh {
+		var xx = 0
+		for xx < ow {
+			orig.Push(Rgba(xx * 7, yy * 13, (xx + yy) * 3, 255))
+			xx += 1
+		}
+		yy += 1
+	}
+
+	let shifts: Array[I64, 4] = [3, -3, 0, 0]
+	let shiftYs: Array[I64, 4] = [0, 0, 2, -2]
+	var si = 0
+	for si < 4 {
+		let dx = shifts[si]
+		let dy = shiftYs[si]
+		var work: List[U32] = List[U32].WithCapacity(ow * oh)
+		work.AppendAll(orig)
+		fixed (work) {
+			var s = unsafe { SurfaceRgba.FromRaw(work.AsPtr(), work.Len(), ow, oh) }
+			let srcView = unsafe { SurfaceRgba.FromRaw(work.AsPtr(), work.Len(), ow, oh) }
+			let srcRect = ClipRect.New(4, 4, 21, 7)
+			s.BlitRegion(4 + dx, 4 + dy, srcView, srcRect)
+			var ry = 0
+			for ry < oh {
+				var rx = 0
+				for rx < ow {
+					let inDst = rx >= 4 + dx && rx < 25 + dx && ry >= 4 + dy && ry < 11 + dy
+					let exp = if inDst { orig[(ry - dy) * ow + (rx - dx)] } else { orig[ry * ow + rx] }
+					t.Equal(s.GetPixel(rx, ry), exp)
+					rx += 1
+				}
+				ry += 1
+			}
+		}
+		si += 1
+	}
+
+	// Self-blit overlap tests on Surface565
+	var orig16: List[U16] = List[U16].WithCapacity(ow * oh)
+	yy = 0
+	for yy < oh {
+		var xx = 0
+		for xx < ow {
+			orig16.Push((yy * 32 + xx) as U16)
+			xx += 1
+		}
+		yy += 1
+	}
+	si = 0
+	for si < 4 {
+		let dx = shifts[si]
+		let dy = shiftYs[si]
+		var work16: List[U16] = List[U16].WithCapacity(ow * oh)
+		work16.AppendAll(orig16)
+		fixed (work16) {
+			var s = unsafe { Surface565.FromRaw(work16.AsPtr(), work16.Len(), ow, oh) }
+			let srcView = unsafe { Surface565.FromRaw(work16.AsPtr(), work16.Len(), ow, oh) }
+			let srcRect = ClipRect.New(4, 4, 21, 7)
+			s.BlitRegion(4 + dx, 4 + dy, srcView, srcRect)
+			var ry = 0
+			for ry < oh {
+				var rx = 0
+				for rx < ow {
+					let inDst = rx >= 4 + dx && rx < 25 + dx && ry >= 4 + dy && ry < 11 + dy
+					let exp = if inDst { orig16[(ry - dy) * ow + (rx - dx)] } else { orig16[ry * ow + rx] }
+					t.Equal(s.GetPixel(rx, ry), exp)
+					rx += 1
+				}
+				ry += 1
+			}
+		}
+		si += 1
+	}
+}
+
+struct FillBlitBenchState {
+	dst: List[U32]
+	src: List[U32]
+}
+
+@Bench
+fun BenchFillRectRgba512(b: ^testing.Bench) {
+	var buf: List[U32] = List[U32].WithCapacity(512 * 512)
+	FillRgbaPixels(var buf, COLOR_BLACK, 512 * 512)
+	let st = box FillBlitBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
+	b.SetBytes(512 * 512 * 4)
+	b.Iter(() => {
+		let fb = st.dst
+		fixed (fb) {
+			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), 512, 512) }
+			s.FillRect(0, 0, 512, 512, 0x336699ffu32)
+			b.Keep(s.GetPixel(256, 256))
+		}
+	})
+}
+
+@Bench
+fun BenchClearRgba800x480(b: ^testing.Bench) {
+	var buf: List[U32] = List[U32].WithCapacity(800 * 480)
+	FillRgbaPixels(var buf, COLOR_BLACK, 800 * 480)
+	let st = box FillBlitBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
+	b.SetBytes(800 * 480 * 4)
+	b.Iter(() => {
+		let fb = st.dst
+		fixed (fb) {
+			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), 800, 480) }
+			s.Clear(0x224466ffu32)
+			b.Keep(s.GetPixel(400, 240))
+		}
+	})
+}
+
+@Bench
+fun BenchBlitOpaque256(b: ^testing.Bench) {
+	var dst: List[U32] = List[U32].WithCapacity(256 * 256)
+	var src: List[U32] = List[U32].WithCapacity(256 * 256)
+	FillRgbaPixels(var dst, COLOR_BLACK, 256 * 256)
+	FillRgbaPixels(var src, 0x88aa22ffu32, 256 * 256)
+	let st = box FillBlitBenchState{ dst: dst; src: src }
+	b.SetBytes(256 * 256 * 4)
+	b.Iter(() => {
+		let d = st.dst
+		let s = st.src
+		fixed (d, s) {
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(d.AsPtr(), d.Len(), 256, 256) }
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(s.AsPtr(), s.Len(), 256, 256) }
+			dstSurf.Blit(0, 0, srcSurf)
+			b.Keep(dstSurf.GetPixel(128, 128))
+		}
+	})
+}

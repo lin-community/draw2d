@@ -1,4 +1,5 @@
 // --- Hosted Convenience Wrapper (`CanvasRgba`) ---
+@file:When(BuildTarget.HAS_GC)
 
 fun FillRgbaPixels(var dst: List[U32], fill: U32, count: I64) {
 	if count <= 0 { return }
@@ -6,13 +7,9 @@ fun FillRgbaPixels(var dst: List[U32], fill: U32, count: I64) {
 	var pattern: Array[U32, 256] = Array.Zero()
 	// SAFETY: `pattern` is a live stack array of 256 `U32` elements; `chunk <= 256`.
 	let pp = unsafe { pattern.AsPtr() }
-	var i = 0
-	for i < chunk {
-		// SAFETY: loop invariant `0 <= i < chunk <= 256`.
-		unsafe {
-			pp[i] = fill
-		}
-		i += 1
+	// SAFETY: `0 < chunk <= 256` within `pattern`.
+	unsafe {
+		FillU32SpanPtrSimd(pp, chunk, fill)
 	}
 	let pat = pattern.AsSlice()[0..chunk]
 	var remain = count

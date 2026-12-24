@@ -1,0 +1,114 @@
+// --- Internal `@NoGC` SIMD Span Fill & Opaque Row Copy (`core.simd.U8x16`) ---
+@file:NoGC
+
+import core.simd
+
+// SAFETY: caller guarantees `dstPtr` is valid for `byteLen` bytes and `patPtr` holds 16 readable repeating bytes.
+unsafe fun FillPat16Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
+	var i = 0
+	if byteLen >= 16 {
+		// SAFETY: `patPtr` holds 16 readable bytes; uses `Load` to avoid ARM64 `U8x16_New` gap.
+		let vec = unsafe { simd.U8x16.Load(patPtr) }
+		let end16 = byteLen - 16
+		for i <= end16 {
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vec.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen` and `0 <= (i & 15) < 16`.
+		unsafe {
+			dstPtr[i] = patPtr[i & 15]
+		}
+		i += 1
+	}
+}
+
+/// Writes `pixelCount` packed RGBA byte pixels `[r, g, b, a]` starting at `dst[off]`.
+/// Uses a 16-byte stack array + `simd.U8x16.Load` (avoiding ARM64 `U8x16_New`) with a scalar tail.
+fun FillRgbaSpanSimd(dst: MutSlice[U8], off: I64, pixelCount: I64, r: U8, g: U8, b: U8, a: U8) {
+	if pixelCount <= 0 || off < 0 { return }
+	let dstLen = dst.Len()
+	if off > dstLen || pixelCount > (dstLen - off) / 4 { return }
+	var pat: Array[U8, 16] = [r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a]
+	// SAFETY: bounds checked `0 <= off` and `off + pixelCount * 4 <= dst.Len()`; `pat` holds 16 live bytes.
+	unsafe {
+		FillPat16Ptr(dst.AsPtr() + off, pixelCount * 4, pat.AsPtr())
+	}
+}
+
+/// Writes `pixelCount` packed RGB565 byte pixels `[lo, hi]` starting at `dst[off]`.
+/// Uses a 16-byte stack array + `simd.U8x16.Load` with a scalar tail.
+fun FillRgb565SpanSimd(dst: MutSlice[U8], off: I64, pixelCount: I64, lo: U8, hi: U8) {
+	if pixelCount <= 0 || off < 0 { return }
+	let dstLen = dst.Len()
+	if off > dstLen || pixelCount > (dstLen - off) / 2 { return }
+	var pat: Array[U8, 16] = [lo, hi, lo, hi, lo, hi, lo, hi, lo, hi, lo, hi, lo, hi, lo, hi]
+	// SAFETY: bounds checked `0 <= off` and `off + pixelCount * 2 <= dst.Len()`; `pat` holds 16 live bytes.
+	unsafe {
+		FillPat16Ptr(dst.AsPtr() + off, pixelCount * 2, pat.AsPtr())
+	}
+}
+
+/// Copies `byteLen` non-overlapping bytes from `src[srcOff..]` to `dst[dstOff..]` using `U8x16`.
+fun CopyBytesSpanSimd(dst: MutSlice[U8], dstOff: I64, src: Slice[U8], srcOff: I64, byteLen: I64) {
+	if byteLen <= 0 || dstOff < 0 || srcOff < 0 { return }
+	let dstLen = dst.Len()
+	let srcLen = src.Len()
+	if dstOff > dstLen || byteLen > dstLen - dstOff { return }
+	if srcOff > srcLen || byteLen > srcLen - srcOff { return }
+	let dstPtr = dst.AsPtr()
+	fixed (src) {
+		// SAFETY: `src` is pinned by `fixed` and both `[dstOff, dstOff + byteLen)` and `[srcOff, srcOff + byteLen)` are bounds checked.
+		unsafe {
+			CopyBytesPtrSimd(dstPtr + dstOff, src.AsPtr() + srcOff, byteLen)
+		}
+	}
+}
+
+// SAFETY: caller guarantees `dstPtr` is valid for writes of `pixelCount` `U32` elements (when `pixelCount > 0`).
+unsafe fun FillU32SpanPtrSimd(dstPtr: *U32, pixelCount: I64, color: U32) {
+	if pixelCount <= 0 { return }
+	var pat: Array[U32, 4] = [color, color, color, color]
+	// SAFETY: `pat` is a live 16-byte stack array giving endian-exact bytes for `color`.
+	unsafe {
+		FillPat16Ptr(dstPtr as *U8, pixelCount * 4, pat.AsPtr() as *U8)
+	}
+}
+
+// SAFETY: caller guarantees `dstPtr` is valid for writes of `pixelCount` `U16` elements (when `pixelCount > 0`).
+unsafe fun FillU16SpanPtrSimd(dstPtr: *U16, pixelCount: I64, color: U16) {
+	if pixelCount <= 0 { return }
+	var pat: Array[U16, 8] = [color, color, color, color, color, color, color, color]
+	// SAFETY: `pat` is a live 16-byte stack array giving endian-exact bytes for `color`.
+	unsafe {
+		FillPat16Ptr(dstPtr as *U8, pixelCount * 2, pat.AsPtr() as *U8)
+	}
+}
+
+// SAFETY: caller guarantees non-overlapping `dstPtr` and `srcPtr` valid for `byteLen` bytes (when `byteLen > 0`).
+unsafe fun CopyBytesPtrSimd(dstPtr: *U8, srcPtr: *U8, byteLen: I64) {
+	if byteLen <= 0 { return }
+	var i = 0
+	if byteLen >= 16 {
+		let end16 = byteLen - 16
+		for i <= end16 {
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated non-overlapping byte ranges.
+			unsafe {
+				let v = simd.U8x16.Load(srcPtr + i)
+				v.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen`, within caller-validated non-overlapping byte ranges.
+		unsafe {
+			dstPtr[i] = srcPtr[i]
+		}
+		i += 1
+	}
+}
