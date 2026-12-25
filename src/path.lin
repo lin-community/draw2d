@@ -58,7 +58,9 @@ def PathBuilder {
 	/// Computes the integer bounding box of all points in one pass, or an empty `ClipRect` if no points exist.
 	pub fun Bounds(self) -> ClipRect {
 		let count = self.PointCount()
-		if count == 0 { return ClipRect.New(0, 0, 0, 0) }
+		if count == 0 {
+			return ClipRect.New(0, 0, 0, 0)
+		}
 		var minX = self.points[0]
 		var maxX = minX
 		var minY = self.points[1]
@@ -87,10 +89,18 @@ def PathBuilder {
 	/// Strokes all connected path segments onto `canvas` without temporary allocations.
 	pub fun StrokeRgba(self, var canvas: CanvasRgba, color: U32) {
 		let count = self.PointCount()
-		if count < 2 { return }
+		if count < 2 {
+			return
+		}
 		var i = 1
 		for i < count {
-			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			canvas.DrawLine(
+				self.points[(i - 1) * 2],
+				self.points[(i - 1) * 2 + 1],
+				self.points[i * 2],
+				self.points[i * 2 + 1],
+				color
+			)
 			i += 1
 		}
 	}
@@ -98,10 +108,18 @@ def PathBuilder {
 	/// Strokes all connected path segments onto an `RGB565` `Canvas565`.
 	pub fun Stroke565(self, var canvas: Canvas565, color: U16) {
 		let count = self.PointCount()
-		if count < 2 { return }
+		if count < 2 {
+			return
+		}
 		var i = 1
 		for i < count {
-			canvas.DrawLine(self.points[(i - 1) * 2], self.points[(i - 1) * 2 + 1], self.points[i * 2], self.points[i * 2 + 1], color)
+			canvas.DrawLine(
+				self.points[(i - 1) * 2],
+				self.points[(i - 1) * 2 + 1],
+				self.points[i * 2],
+				self.points[i * 2 + 1],
+				color
+			)
 			i += 1
 		}
 	}

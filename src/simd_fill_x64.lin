@@ -1,0 +1,168 @@
+// --- Internal `@NoGC` x86_64 3-Tier SIMD Kernels (`U8x32` AVX2 / `U8x16` SSE4.2 / scalar) ---
+@file:NoGC
+@file:When(BuildTarget.ARCH == .X86_64)
+
+import core.cpu
+import core.simd
+
+// SAFETY: caller guarantees `dstPtr` is valid for `byteLen` bytes and `patPtr` holds 16 readable repeating bytes.
+unsafe fun FillPat16Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
+	if byteLen <= 0 {
+		return
+	}
+	var i = 0
+	if cpu.Has(.Avx2) {
+		if byteLen >= 16 {
+			// SAFETY: `patPtr` holds 16 readable bytes.
+			let vec16 = unsafe { simd.U8x16.Load(patPtr) }
+			if byteLen >= 32 {
+				let vec32 = simd.U8x32.FromHalves(vec16, vec16)
+				let end32 = byteLen - 32
+				for i <= end32 {
+					// SAFETY: `0 <= i <= byteLen - 32`, within caller-validated `byteLen` bytes.
+					unsafe {
+						vec32.Store(dstPtr + i)
+					}
+					i += 32
+				}
+			}
+			if byteLen - i >= 16 {
+				// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+				unsafe {
+					vec16.Store(dstPtr + i)
+				}
+				i += 16
+			}
+		}
+	} else if cpu.Has(.Sse42) {
+		if byteLen >= 16 {
+			// SAFETY: `patPtr` holds 16 readable bytes.
+			let vec = unsafe { simd.U8x16.Load(patPtr) }
+			let end16 = byteLen - 16
+			for i <= end16 {
+				// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+				unsafe {
+					vec.Store(dstPtr + i)
+				}
+				i += 16
+			}
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen` and `0 <= (i & 15) < 16`.
+		unsafe {
+			dstPtr[i] = patPtr[i & 15]
+		}
+		i += 1
+	}
+}
+
+// SAFETY: caller guarantees `dstPtr` is valid for `byteLen` bytes and `patPtr` holds 32 readable repeating bytes.
+unsafe fun FillPat32Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
+	if byteLen <= 0 {
+		return
+	}
+	var i = 0
+	if cpu.Has(.Avx2) {
+		if byteLen >= 32 {
+			// SAFETY: `patPtr` holds 32 readable bytes.
+			let vec32 = unsafe { simd.U8x32.Load(patPtr) }
+			let end32 = byteLen - 32
+			for i <= end32 {
+				// SAFETY: `0 <= i <= byteLen - 32`, within caller-validated `byteLen` bytes.
+				unsafe {
+					vec32.Store(dstPtr + i)
+				}
+				i += 32
+			}
+		}
+		if byteLen - i >= 16 {
+			// SAFETY: `i` is a multiple of 32 and `i + 16 <= byteLen`.
+			let vec16 = unsafe { simd.U8x16.Load(patPtr) }
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vec16.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	} else if cpu.Has(.Sse42) {
+		if byteLen >= 32 {
+			// SAFETY: `patPtr` holds 32 readable bytes.
+			let vecLo = unsafe { simd.U8x16.Load(patPtr) }
+			let vecHi = unsafe { simd.U8x16.Load(patPtr + 16) }
+			let end32 = byteLen - 32
+			for i <= end32 {
+				// SAFETY: `0 <= i <= byteLen - 32`, within caller-validated `byteLen` bytes.
+				unsafe {
+					vecLo.Store(dstPtr + i)
+					vecHi.Store(dstPtr + i + 16)
+				}
+				i += 32
+			}
+		}
+		if byteLen - i >= 16 {
+			// SAFETY: `i` is a multiple of 32 and `i + 16 <= byteLen`.
+			let vecLo = unsafe { simd.U8x16.Load(patPtr) }
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vecLo.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen` and `0 <= (i & 31) < 32`.
+		unsafe {
+			dstPtr[i] = patPtr[i & 31]
+		}
+		i += 1
+	}
+}
+
+// SAFETY: caller guarantees non-overlapping `dstPtr` and `srcPtr` valid for `byteLen` bytes (when `byteLen > 0`).
+unsafe fun CopyBytesPtrSimd(dstPtr: *U8, srcPtr: *U8, byteLen: I64) {
+	if byteLen <= 0 {
+		return
+	}
+	var i = 0
+	if cpu.Has(.Avx2) {
+		if byteLen >= 32 {
+			let end32 = byteLen - 32
+			for i <= end32 {
+				// SAFETY: `0 <= i <= byteLen - 32`, within caller-validated non-overlapping byte ranges.
+				unsafe {
+					let v = simd.U8x32.Load(srcPtr + i)
+					v.Store(dstPtr + i)
+				}
+				i += 32
+			}
+		}
+		if byteLen - i >= 16 {
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated non-overlapping byte ranges.
+			unsafe {
+				let v = simd.U8x16.Load(srcPtr + i)
+				v.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	} else if cpu.Has(.Sse42) {
+		if byteLen >= 16 {
+			let end16 = byteLen - 16
+			for i <= end16 {
+				// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated non-overlapping byte ranges.
+				unsafe {
+					let v = simd.U8x16.Load(srcPtr + i)
+					v.Store(dstPtr + i)
+				}
+				i += 16
+			}
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen`, within caller-validated non-overlapping byte ranges.
+		unsafe {
+			dstPtr[i] = srcPtr[i]
+		}
+		i += 1
+	}
+}

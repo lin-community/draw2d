@@ -11,16 +11,20 @@ pub enum MonoLayout {
 /// Returns the minimum byte buffer length required for a `width x height` 1-bit surface with `layout`.
 @NoGC
 pub fun MonoBufferLen(width: I64, height: I64, layout: MonoLayout) -> I64 {
-	if width <= 0 || height <= 0 { return 0 }
+	if width <= 0 || height <= 0 {
+		return 0
+	}
 	match layout {
-		.Ssd1306Page => (height + 7 >> 3) * width
-		.RowMajor => (width + 7 >> 3) * height
+		.Ssd1306Page => ((height + 7) >> 3) * width
+		.RowMajor => ((width + 7) >> 3) * height
 	}
 }
 
 @NoGC
 fun ComputeMonoValidHeight(bufLen: I64, width: I64, height: I64, layout: MonoLayout) -> I64 {
-	if bufLen <= 0 || width <= 0 || height <= 0 { return 0 }
+	if bufLen <= 0 || width <= 0 || height <= 0 {
+		return 0
+	}
 	match layout {
 		.Ssd1306Page => {
 			if bufLen < width {
@@ -31,7 +35,7 @@ fun ComputeMonoValidHeight(bufLen: I64, width: I64, height: I64, layout: MonoLay
 			}
 		}
 		.RowMajor => {
-			let rowBytes = width + 7 >> 3
+			let rowBytes = (width + 7) >> 3
 			if rowBytes <= 0 || bufLen < rowBytes {
 				0
 			} else {
@@ -153,7 +157,7 @@ def SurfaceMono {
 				}
 			}
 			.RowMajor => {
-				let rowBytes = self.width + 7 >> 3
+				let rowBytes = (self.width + 7) >> 3
 				let idx = y * rowBytes + (x >> 3)
 				let mask = (0x80 >> (x & 7)) as U8
 				// SAFETY: caller guarantees `0 <= x < self.width` and `0 <= y < self.height`.
@@ -176,7 +180,9 @@ def SurfaceMono {
 	/// Fills the entire valid surface `(0, 0, width, height)` with `on`, ignoring active sub-clip.
 	@NoGC
 	pub fun ClearAll(var self, on: Bool) {
-		if self.width <= 0 || self.height <= 0 { return }
+		if self.width <= 0 || self.height <= 0 {
+			return
+		}
 		var y = 0
 		for y < self.height {
 			var x = 0
@@ -191,14 +197,18 @@ def SurfaceMono {
 	/// Sets or clears pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
 	@NoGC
 	pub fun SetPixel(var self, x: I64, y: I64, on: Bool) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		self.WritePixelUnchecked(x, y, on)
 	}
 
 	/// Toggles pixel `(x, y)` if inside both surface bounds and the active `ClipRect`.
 	@NoGC
 	pub fun InvertPixel(var self, x: I64, y: I64) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		let cur = self.GetPixel(x, y)
 		self.WritePixelUnchecked(x, y, !cur)
 	}
@@ -206,7 +216,9 @@ def SurfaceMono {
 	/// Reads pixel `(x, y)`, returning `false` if outside surface bounds.
 	@NoGC
 	pub fun GetPixel(self, x: I64, y: I64) -> Bool {
-		if x < 0 || x >= self.width || y < 0 || y >= self.height { return false }
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return false
+		}
 		let ptr = self.buf.AsPtr()
 		match self.layout {
 			.Ssd1306Page => {
@@ -214,15 +226,15 @@ def SurfaceMono {
 				let mask = (1 << (y & 7)) as U8
 				// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
 				let b = unsafe { ptr[idx] }
-				b & mask != 0u8
+				(b & mask) != 0u8
 			}
 			.RowMajor => {
-				let rowBytes = self.width + 7 >> 3
+				let rowBytes = (self.width + 7) >> 3
 				let idx = y * rowBytes + (x >> 3)
 				let mask = (0x80 >> (x & 7)) as U8
 				// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
 				let b = unsafe { ptr[idx] }
-				b & mask != 0u8
+				(b & mask) != 0u8
 			}
 		}
 	}
@@ -238,8 +250,12 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun HLine(var self, x: I64, y: I64, w: I64, on: Bool) {
-		if w <= 0 || self.clip.IsEmpty() { return }
-		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		if w <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if y < self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
 		let x0 = MaxI64(x, self.clip.x)
 		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
 		var col = x0
@@ -251,8 +267,12 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun VLine(var self, x: I64, y: I64, h: I64, on: Bool) {
-		if h <= 0 || self.clip.IsEmpty() { return }
-		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		if h <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if x < self.clip.x || x >= self.clip.x + self.clip.w {
+			return
+		}
 		let y0 = MaxI64(y, self.clip.y)
 		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
 		var row = y0
@@ -264,7 +284,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, on: Bool) {
-		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) {
+			return
+		}
 		if y0 == y1 {
 			self.HLine(MinI64(x0, x1), y0, AbsI64(x1 - x0) + 1, on)
 			return
@@ -282,7 +304,9 @@ def SurfaceMono {
 		var err = dx + dy
 		for {
 			self.SetPixel(cx, cy, on)
-			if cx == x1 && cy == y1 { break }
+			if cx == x1 && cy == y1 {
+				break
+			}
 			let e2 = err * 2
 			if e2 >= dy {
 				err += dy
@@ -297,7 +321,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		if w == 1 {
 			self.VLine(x, y, h, on)
 			return
@@ -316,9 +342,13 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, on: Bool) {
-		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
-		if area.IsEmpty() { return }
+		if area.IsEmpty() {
+			return
+		}
 		let x1 = area.x + area.w
 		let y1 = area.y + area.h
 		var row = area.y
@@ -335,9 +365,13 @@ def SurfaceMono {
 	/// Toggles all pixels inside `[x, x + w) x [y, y + h)` clipped to `self.clip`.
 	@NoGC
 	pub fun InvertRect(var self, x: I64, y: I64, w: I64, h: I64) {
-		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
-		if area.IsEmpty() { return }
+		if area.IsEmpty() {
+			return
+		}
 		let x1 = area.x + area.w
 		let y1 = area.y + area.h
 		var row = area.y
@@ -354,7 +388,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.DrawRect(x, y, w, h, on)
@@ -402,7 +438,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, on: Bool) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.FillRect(x, y, w, h, on)
@@ -441,7 +479,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, on: Bool) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, on)
 			return
@@ -482,7 +522,9 @@ def SurfaceMono {
 
 	@NoGC
 	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, on: Bool) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, on)
 			return
@@ -511,60 +553,6 @@ def SurfaceMono {
 				y -= 1
 			}
 			x += 1
-		}
-	}
-
-	@NoGC
-	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
-		self.DrawLine(x0, y0, x1, y1, on)
-		self.DrawLine(x1, y1, x2, y2, on)
-		self.DrawLine(x2, y2, x0, y0, on)
-	}
-
-	@NoGC
-	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
-		if self.clip.IsEmpty() { return }
-		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
-		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
-		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
-		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
-		if minX > maxX || minY > maxY { return }
-		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-		if area == 0 {
-			self.DrawLine(x0, y0, x1, y1, on)
-			self.DrawLine(x1, y1, x2, y2, on)
-			self.DrawLine(x2, y2, x0, y0, on)
-			return
-		}
-		let ax = x0
-		let ay = y0
-		let bx = if area > 0 { x1 } else { x2 }
-		let by = if area > 0 { y1 } else { y2 }
-		let cx = if area > 0 { x2 } else { x1 }
-		let cy = if area > 0 { y2 } else { y1 }
-		let dx01 = bx - ax
-		let dy01 = by - ay
-		let dx12 = cx - bx
-		let dy12 = cy - by
-		let dx20 = ax - cx
-		let dy20 = ay - cy
-
-		var py = minY
-		for py <= maxY {
-			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
-			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
-			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
-			var px = minX
-			for px <= maxX {
-				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
-					self.WritePixelUnchecked(px, py, on)
-				}
-				e01 -= dy01
-				e12 -= dy12
-				e20 -= dy20
-				px += 1
-			}
-			py += 1
 		}
 	}
 }

@@ -2,7 +2,9 @@
 @file:When(BuildTarget.HAS_GC)
 
 fun FillRgbaPixels(var dst: List[U32], fill: U32, count: I64) {
-	if count <= 0 { return }
+	if count <= 0 {
+		return
+	}
 	let chunk = MinI64(count, 256)
 	var pattern: Array[U32, 256] = Array.Zero()
 	// SAFETY: `pattern` is a live stack array of 256 `U32` elements; `chunk <= 256`.
@@ -136,19 +138,25 @@ def CanvasRgba {
 	}
 
 	pub fun SetPixel(var self, x: I64, y: I64, color: U32) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		self.pixels.Set(y * self.width + x, color)
 	}
 
 	pub fun BlendPixel(var self, x: I64, y: I64, src: U32) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		let idx = y * self.width + x
 		let dst = self.pixels.Get(idx) ?? 0u32
 		self.pixels.Set(idx, AlphaBlendRgba(dst, src))
 	}
 
 	pub fun GetPixel(self, x: I64, y: I64) -> U32 {
-		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u32 }
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return 0u32
+		}
 		self.pixels.Get(y * self.width + x) ?? 0u32
 	}
 
@@ -432,6 +440,30 @@ def CanvasRgba {
 			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
 			surf.SetClip(cl)
 			surf.FillTriangleAA(x0, y0, x1, y1, x2, y2, color)
+		}
+	}
+
+	/// Hosted wrapper forwarding directly to `SurfaceRgba.BlitRgbaBuffer`.
+	@NoGC
+	pub fun BlitRgbaBuffer(
+		var self,
+		dstX: I64,
+		dstY: I64,
+		src: Slice[U32],
+		srcW: I64,
+		srcH: I64,
+		srcStride: I64,
+		blendAlpha: Bool
+	) {
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px) {
+			// SAFETY: `px` is pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			surf.SetClip(cl)
+			surf.BlitRgbaBuffer(dstX, dstY, src, srcW, srcH, srcStride, blendAlpha)
 		}
 	}
 

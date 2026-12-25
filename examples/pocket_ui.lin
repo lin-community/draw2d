@@ -49,7 +49,10 @@ pub fun Main() -> I64 {
 	}
 
 	// Example 4x4 grayscale alpha mask glyph blit (replace with `lin-community/font` bitmap output)
-	let badgeMask: Array[U8, 16] = [0u8, 128u8, 128u8, 0u8, 128u8, 255u8, 255u8, 128u8, 128u8, 255u8, 255u8, 128u8, 0u8, 128u8, 128u8, 0u8]
+	let badgeMask: Array[U8, 16] = [
+		0u8, 128u8, 128u8, 0u8, 128u8, 255u8, 255u8, 128u8, 128u8, 255u8, 255u8, 128u8, 0u8, 128u8,
+		128u8, 0u8
+	]
 	canvas.BlitAlphaMask(82, 66, badgeMask.AsSlice(), 4, 4, draw2d.Rgba(220, 60, 60, 255))
 
 	let ppm = canvas.ToPpmP6()

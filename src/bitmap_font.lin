@@ -9,7 +9,11 @@ pub const FONT_5X7_ADVANCE_Y: I64 = 8
 /// Each row `0..7` (top to bottom) occupies 8 bits (`(6 - row) * 8`), with bits `4..0` representing columns `0..5` (MSB left).
 @NoGC
 pub fun Font5x7Glyph(ch: U8) -> U64 {
-	let c = if ch >= 0x20u8 && ch <= 0x7eu8 { ch } else { b'?' }
+	let c = if ch >= 0x20u8 && ch <= 0x7eu8 {
+		ch
+	} else {
+		b'?'
+	}
 	match c {
 		b' ' => 0x00_00_00_00_00_00_00u64
 		b'!' => 0x04_04_04_04_04_00_04u64
@@ -113,16 +117,20 @@ pub fun Font5x7Glyph(ch: U8) -> U64 {
 /// Returns `true` if glyph pixel `(col, row)` (`0 <= col < 5`, `0 <= row < 7`) is lit for ASCII `ch`.
 @NoGC
 pub fun Font5x7Pixel(ch: U8, col: I64, row: I64) -> Bool {
-	if col < 0 || col >= 5 || row < 0 || row >= 7 { return false }
+	if col < 0 || col >= 5 || row < 0 || row >= 7 {
+		return false
+	}
 	let g = Font5x7Glyph(ch)
 	let shift = ((6 - row) * 8 + (4 - col)) as U64
-	g >> shift & 1u64 != 0u64
+	((g >> shift) & 1u64) != 0u64
 }
 
 /// Measures the bounding pixel width of multi-line `text` at integer `scale` (`>= 1`).
 @NoGC
 pub fun TextWidth(text: String, scale: I64) -> I64 {
-	if scale <= 0 || text.Len() == 0 { return 0 }
+	if scale <= 0 || text.Len() == 0 {
+		return 0
+	}
 	let advX = FONT_5X7_ADVANCE_X * scale
 	var maxCols = 0
 	var cols = 0
@@ -155,7 +163,9 @@ pub fun TextWidth(text: String, scale: I64) -> I64 {
 /// Measures the bounding pixel height of multi-line `text` at integer `scale` (`>= 1`).
 @NoGC
 pub fun TextHeight(text: String, scale: I64) -> I64 {
-	if scale <= 0 || text.Len() == 0 { return 0 }
+	if scale <= 0 || text.Len() == 0 {
+		return 0
+	}
 	var lines = 1
 	var i = 0
 	for i < text.Len() {
@@ -171,21 +181,26 @@ def Surface565 {
 	/// Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
 	@NoGC
 	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U16, scale: I64) {
-		if scale <= 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let gw = FONT_5X7_WIDTH * scale
 		let gh = FONT_5X7_HEIGHT * scale
-		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y ||
+				y >= self.clip.y + self.clip.h {
 			return
 		}
 		let g = Font5x7Glyph(ch)
-		if g == 0u64 { return }
+		if g == 0u64 {
+			return
+		}
 		var row = 0
 		for row < 7 {
-			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			let rowBits = (g >> (((6 - row) * 8) as U64)) & 0x1fu64
 			if rowBits != 0u64 {
 				var col = 0
 				for col < 5 {
-					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+					if ((rowBits >> ((4 - col) as U64)) & 1u64) != 0u64 {
 						if scale == 1 {
 							self.SetPixel(x + col, y + row, color)
 						} else {
@@ -208,7 +223,9 @@ def Surface565 {
 	/// Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
 	@NoGC
 	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U16, scale: I64) {
-		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() {
+			return
+		}
 		let advX = FONT_5X7_ADVANCE_X * scale
 		let advY = FONT_5X7_ADVANCE_Y * scale
 		let glyphW = FONT_5X7_WIDTH * scale
@@ -244,21 +261,26 @@ def SurfaceRgba {
 	/// Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
 	@NoGC
 	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, color: U32, scale: I64) {
-		if scale <= 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let gw = FONT_5X7_WIDTH * scale
 		let gh = FONT_5X7_HEIGHT * scale
-		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y ||
+				y >= self.clip.y + self.clip.h {
 			return
 		}
 		let g = Font5x7Glyph(ch)
-		if g == 0u64 { return }
+		if g == 0u64 {
+			return
+		}
 		var row = 0
 		for row < 7 {
-			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			let rowBits = (g >> (((6 - row) * 8) as U64)) & 0x1fu64
 			if rowBits != 0u64 {
 				var col = 0
 				for col < 5 {
-					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+					if ((rowBits >> ((4 - col) as U64)) & 1u64) != 0u64 {
 						if scale == 1 {
 							self.SetPixel(x + col, y + row, color)
 						} else {
@@ -281,7 +303,9 @@ def SurfaceRgba {
 	/// Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
 	@NoGC
 	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, color: U32, scale: I64) {
-		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() {
+			return
+		}
 		let advX = FONT_5X7_ADVANCE_X * scale
 		let advY = FONT_5X7_ADVANCE_Y * scale
 		let glyphW = FONT_5X7_WIDTH * scale
@@ -317,21 +341,26 @@ def SurfaceMono {
 	/// Renders a single 5x7 ASCII glyph `ch` at `(x, y)` with integer `scale` (`>= 1`).
 	@NoGC
 	pub fun DrawChar(var self, x: I64, y: I64, ch: U8, on: Bool, scale: I64) {
-		if scale <= 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let gw = FONT_5X7_WIDTH * scale
 		let gh = FONT_5X7_HEIGHT * scale
-		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y || y >= self.clip.y + self.clip.h {
+		if x + gw <= self.clip.x || x >= self.clip.x + self.clip.w || y + gh <= self.clip.y ||
+				y >= self.clip.y + self.clip.h {
 			return
 		}
 		let g = Font5x7Glyph(ch)
-		if g == 0u64 { return }
+		if g == 0u64 {
+			return
+		}
 		var row = 0
 		for row < 7 {
-			let rowBits = g >> ((6 - row) * 8) as U64 & 0x1fu64
+			let rowBits = (g >> (((6 - row) * 8) as U64)) & 0x1fu64
 			if rowBits != 0u64 {
 				var col = 0
 				for col < 5 {
-					if rowBits >> (4 - col) as U64 & 1u64 != 0u64 {
+					if ((rowBits >> ((4 - col) as U64)) & 1u64) != 0u64 {
 						if scale == 1 {
 							self.SetPixel(x + col, y + row, on)
 						} else {
@@ -354,7 +383,9 @@ def SurfaceMono {
 	/// Renders ASCII `text` at `(x, y)` with `\n` line breaks and optional pixel `maxWidth` (`> 0`) auto-wrapping.
 	@NoGC
 	pub fun DrawTextWrapped(var self, x: I64, y: I64, maxWidth: I64, text: String, on: Bool, scale: I64) {
-		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() { return }
+		if scale <= 0 || text.Len() == 0 || self.clip.IsEmpty() {
+			return
+		}
 		let advX = FONT_5X7_ADVANCE_X * scale
 		let advY = FONT_5X7_ADVANCE_Y * scale
 		let glyphW = FONT_5X7_WIDTH * scale

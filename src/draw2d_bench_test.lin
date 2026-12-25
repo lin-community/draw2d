@@ -1,0 +1,99 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+struct Draw2dBenchState {
+	dst: List[U32]
+	src: List[U32]
+}
+
+@Bench
+fun BenchDrawLineAADiagonal800(b: ^testing.Bench) {
+	let w = 800
+	let h = 600
+	var buf: List[U32] = List[U32].WithCapacity(w * h)
+	FillRgbaPixels(var buf, Rgba(16, 22, 30, 255), w * h)
+	let st = box Draw2dBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
+	b.Iter(() => {
+		let fb = st.dst
+		fixed (fb) {
+			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), w, h) }
+			var i = 0
+			for i < 64 {
+				let off = (i % 16) as F64 * 12.0
+				let col = Rgba(60 + i * 3, 200 - i * 2, 240, if i % 2 == 0 { 255 } else { 180 })
+				s.DrawLineAA(off, 10.0 + off * 0.5, 780.0 - off, 580.0 - off * 0.5, 2.5, col)
+				i += 1
+			}
+			b.Keep(s.GetPixel(400, 300))
+		}
+	})
+}
+
+@Bench
+fun BenchBlendRectAlpha512(b: ^testing.Bench) {
+	let sz = 512
+	var buf: List[U32] = List[U32].WithCapacity(sz * sz)
+	FillRgbaPixels(var buf, Rgba(30, 60, 90, 255), sz * sz)
+	let st = box Draw2dBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
+	b.SetBytes(sz * sz * 4)
+	b.Iter(() => {
+		let fb = st.dst
+		fixed (fb) {
+			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), sz, sz) }
+			s.BlendRect(0, 0, sz, sz, Rgba(220, 120, 60, 140))
+			b.Keep(s.GetPixel(256, 256))
+		}
+	})
+}
+
+@Bench
+fun BenchBlitRgbaBufferAlpha256(b: ^testing.Bench) {
+	let sz = 256
+	var dst: List[U32] = List[U32].WithCapacity(sz * sz)
+	var src: List[U32] = List[U32].WithCapacity(sz * sz)
+	FillRgbaPixels(var dst, Rgba(24, 48, 72, 255), sz * sz)
+	FillRgbaPixels(var src, Rgba(200, 90, 40, 160), sz * sz)
+	let st = box Draw2dBenchState{ dst: dst; src: src }
+	b.SetBytes(sz * sz * 4)
+	b.Iter(() => {
+		let d = st.dst
+		let s = st.src
+		let srcSlice = s.AsSlice()
+		fixed (d, s) {
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(d.AsPtr(), d.Len(), sz, sz) }
+			dstSurf.BlitRgbaBuffer(0, 0, srcSlice, sz, sz, sz, true)
+			b.Keep(dstSurf.GetPixel(128, 128))
+		}
+	})
+}
+
+@Bench
+fun BenchBlitScaledBilinear256to512(b: ^testing.Bench) {
+	let sw = 256
+	let dw = 512
+	var src: List[U32] = List[U32].WithCapacity(sw * sw)
+	var dst: List[U32] = List[U32].WithCapacity(dw * dw)
+	var y = 0
+	for y < sw {
+		var x = 0
+		for x < sw {
+			src.Push(Rgba(x, y, x ^ y, 255))
+			x += 1
+		}
+		y += 1
+	}
+	FillRgbaPixels(var dst, COLOR_BLACK, dw * dw)
+	let st = box Draw2dBenchState{ dst: dst; src: src }
+	b.SetBytes(dw * dw * 4)
+	b.Iter(() => {
+		let d = st.dst
+		let s = st.src
+		fixed (d, s) {
+			var dstSurf = unsafe { SurfaceRgba.FromRaw(d.AsPtr(), d.Len(), dw, dw) }
+			let srcSurf = unsafe { SurfaceRgba.FromRaw(s.AsPtr(), s.Len(), sw, sw) }
+			dstSurf.BlitScaledBilinear(0, 0, dw, dw, srcSurf)
+			b.Keep(dstSurf.GetPixel(256, 256))
+		}
+	})
+}

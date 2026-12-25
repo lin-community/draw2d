@@ -1,0 +1,715 @@
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import std.testing
+import std.time
+
+const I64_MAX_VAL: I64 = 9223372036854775807
+
+// Deterministic LCG PRNG for differential tests.
+struct TestRng {
+	state: U64
+}
+
+def TestRng {
+	fun New(seed: U64) -> TestRng {
+		TestRng{ state: seed }
+	}
+
+	fun NextU64(var self) -> U64 {
+		self.state = self.state * 6364136223846793005u64 + 1442695040888963407u64
+		self.state
+	}
+
+	fun NextU32(var self) -> U32 {
+		(self.NextU64() >> 32u64) as U32
+	}
+
+	fun NextRange(var self, lo: I64, hiExcl: I64) -> I64 {
+		if hiExcl <= lo {
+			return lo
+		}
+		let span = (hiExcl - lo) as U64
+		lo + (self.NextU64() % span) as I64
+	}
+}
+
+// Reference integer-division AlphaBlendRgba (pre-0.2.2 baseline).
+fun RefAlphaBlendRgba(dst: U32, src: U32) -> U32 {
+	let sa = RgbaToA(src) as I64
+	if sa <= 0 {
+		return dst
+	}
+	if sa >= 255 {
+		return src
+	}
+	let da = RgbaToA(dst) as I64
+	if da <= 0 {
+		return src
+	}
+	let sr = RgbaToR(src) as I64
+	let sg = RgbaToG(src) as I64
+	let sb = RgbaToB(src) as I64
+	let dr = RgbaToR(dst) as I64
+	let dg = RgbaToG(dst) as I64
+	let db = RgbaToB(dst) as I64
+	let invSa = 255 - sa
+	if da >= 255 {
+		let r = (sr * sa + dr * invSa + 127) / 255
+		let g = (sg * sa + dg * invSa + 127) / 255
+		let b = (sb * sa + db * invSa + 127) / 255
+		return Rgba(r, g, b, 255)
+	}
+	let outA255 = sa * 255 + da * invSa
+	if outA255 <= 0 {
+		return 0u32
+	}
+	let half = outA255 >> 1
+	let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
+	let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
+	let b = (sb * sa * 255 + db * da * invSa + half) / outA255
+	let a = (outA255 + 127) / 255
+	Rgba(r, g, b, a)
+}
+
+// Reference full-AABB capsule SDF DrawLineAA (pre-0.2.2 baseline).
+fun RefDrawLineAA(var s: SurfaceRgba, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32) {
+	if s.clip.IsEmpty() {
+		return
+	}
+	if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) || !math.IsFinite(y1) ||
+			!math.IsFinite(thickness) {
+		return
+	}
+	if thickness <= 0.0 {
+		return
+	}
+	let baseA = RgbaToA(color) as I64
+	if baseA <= 0 {
+		return
+	}
+
+	let halfThick = thickness * 0.5
+	let vx = x1 - x0
+	let vy = y1 - y0
+	let lenSq = vx * vx + vy * vy
+	if lenSq <= 1e-12 {
+		s.FillCircleAA(x0, y0, halfThick, color)
+		return
+	}
+
+	let pad = halfThick + 1.0
+	let clipX1 = s.clip.x + s.clip.w - 1
+	let clipY1 = s.clip.y + s.clip.h - 1
+	let minX = ClampCoordLo(MinF64(x0, x1) - pad, s.clip.x, clipX1 + 1)
+	let maxX = ClampCoordHi(MaxF64(x0, x1) + pad, s.clip.x - 1, clipX1)
+	let minY = ClampCoordLo(MinF64(y0, y1) - pad, s.clip.y, clipY1 + 1)
+	let maxY = ClampCoordHi(MaxF64(y0, y1) + pad, s.clip.y - 1, clipY1)
+	if minX > maxX || minY > maxY {
+		return
+	}
+
+	let invLenSq = 1.0 / lenSq
+	let outer = halfThick + 0.5
+	let outerSq = outer * outer
+	let inner = MaxF64(0.0, halfThick - 0.5)
+	let innerSq = inner * inner
+	let r = RgbaToR(color) as I64
+	let g = RgbaToG(color) as I64
+	let b = RgbaToB(color) as I64
+	let baseAF = baseA as F64
+	let ptr = s.buf.AsPtr()
+
+	var py = minY
+	for py <= maxY {
+		let pcy = py as F64 + 0.5 - y0
+		let rowBase = py * s.stride
+		var px = minX
+		for px <= maxX {
+			let pcx = px as F64 + 0.5 - x0
+			let t = ClampF64((pcx * vx + pcy * vy) * invLenSq, 0.0, 1.0)
+			let dx = pcx - t * vx
+			let dy = pcy - t * vy
+			let distSq = dx * dx + dy * dy
+			if distSq < outerSq {
+				let idx = rowBase + px
+				if inner > 0.0 && distSq <= innerSq {
+					if baseA >= 255 {
+						unsafe {
+							ptr[idx] = color
+						}
+					} else {
+						let dst = unsafe { ptr[idx] }
+						unsafe {
+							ptr[idx] = RefAlphaBlendRgba(dst, color)
+						}
+					}
+				} else {
+					let cov = ClampF64(0.5 - (math.Sqrt(distSq) - halfThick), 0.0, 1.0)
+					let effAlpha = (baseAF * cov + 0.5) as I64
+					if effAlpha >= 255 {
+						unsafe {
+							ptr[idx] = color
+						}
+					} else if effAlpha > 0 {
+						let srcPx = Rgba(r, g, b, effAlpha)
+						let dst = unsafe { ptr[idx] }
+						unsafe {
+							ptr[idx] = RefAlphaBlendRgba(dst, srcPx)
+						}
+					}
+				}
+			}
+			px += 1
+		}
+		py += 1
+	}
+}
+
+@Test
+fun TestDiv255FastExactFullDomain(t: ^testing.Test) {
+	var x = 0
+	for x <= 65025 {
+		let got = Div255Fast(x)
+		let exp = (x + 127) / 255
+		if got != exp {
+			t.Equal(got, exp)
+			return
+		}
+		x += 1
+	}
+}
+
+@Test
+fun TestAlphaBlendSwarDifferential(t: ^testing.Test) {
+	let alphas: Array[I64, 6] = [0, 1, 127, 128, 254, 255]
+	var ai = 0
+	for ai < alphas.Len() {
+		let sa = alphas[ai]
+		var bi = 0
+		for bi < alphas.Len() {
+			let da = alphas[bi]
+			let dst = Rgba(13, 127, 251, da)
+			let src = Rgba(249, 64, 7, sa)
+			t.Equal(AlphaBlendRgba(dst, src), RefAlphaBlendRgba(dst, src))
+			bi += 1
+		}
+		ai += 1
+	}
+
+	// 500 deterministic random pairs across opaque and translucent targets
+	var rng = TestRng.New(0x5eed1234cafebabeu64)
+	var i = 0
+	for i < 500 {
+		let dst = rng.NextU32()
+		let src = rng.NextU32()
+		let got = AlphaBlendRgba(dst, src)
+		let exp = RefAlphaBlendRgba(dst, src)
+		t.Equal(got, exp)
+		// Verify precomputed opaque SWAR helper directly when da == 255 and 0 < sa < 255
+		let opDst = dst | 0xffu32
+		let sa = rng.NextRange(1, 255)
+		let sr = rng.NextRange(0, 256)
+		let sg = rng.NextRange(0, 256)
+		let sb = rng.NextRange(0, 256)
+		let opSrc = Rgba(sr, sg, sb, sa)
+		let sRBsa = ((sr << 16) | sb) * sa
+		let sgSa = sg * sa
+		t.Equal(AlphaBlendRgbaPreOverOpaque(opDst, sRBsa, sgSa, 255 - sa), RefAlphaBlendRgba(opDst, opSrc))
+		i += 1
+	}
+}
+
+@Test
+fun TestDrawLineAATightRangeDifferential200(t: ^testing.Test) {
+	let w = 96
+	let h = 72
+	var bufFast: List[U32] = List[U32].WithCapacity(w * h)
+	var bufRef: List[U32] = List[U32].WithCapacity(w * h)
+	FillRgbaPixels(var bufFast, Rgba(20, 30, 45, 255), w * h)
+	FillRgbaPixels(var bufRef, Rgba(20, 30, 45, 255), w * h)
+
+	var rng = TestRng.New(0xdeadbeef0202u64)
+	fixed (bufFast, bufRef) {
+		var sFast = unsafe { SurfaceRgba.FromRaw(bufFast.AsPtr(), bufFast.Len(), w, h) }
+		var sRef = unsafe { SurfaceRgba.FromRaw(bufRef.AsPtr(), bufRef.Len(), w, h) }
+
+		// Special orientations: horiz, vert, 45 deg, steep, shallow, degenerate, clip-crossing
+		let fixedLines: Array[F64, 32] = [
+			5.0, 10.5, 90.0, 10.5, 40.25, -5.0, 40.25, 80.0, -10.0, -10.0, 110.0, 90.0, 10.0, 60.0,
+			85.0, 12.0, 20.0, 2.0, 22.0, 70.0, 2.0, 35.0, 94.0, 37.5, 48.5, 36.5, 48.5, 36.5,
+			-100.0, 30.0, 200.0, 35.0
+		]
+		var fi = 0
+		for fi < 8 {
+			let base = fi * 4
+			let th = 0.75 + fi as F64 * 0.8
+			let col = Rgba(200, 120, 60, if fi % 2 == 0 { 255 } else { 140 })
+			sFast.ResetClip()
+			sRef.ResetClip()
+			sFast.DrawLineAA(
+				fixedLines[base],
+				fixedLines[base + 1],
+				fixedLines[base + 2],
+				fixedLines[base + 3],
+				th,
+				col
+			)
+			RefDrawLineAA(
+				var sRef,
+				fixedLines[base],
+				fixedLines[base + 1],
+				fixedLines[base + 2],
+				fixedLines[base + 3],
+				th,
+				col
+			)
+			fi += 1
+		}
+
+		// 192 random lines including sub-clip intersections (total 200)
+		var li = 0
+		for li < 192 {
+			let x0 = rng.NextRange(-20, w + 20) as F64 + rng.NextRange(0, 100) as F64 * 0.01
+			let y0 = rng.NextRange(-20, h + 20) as F64 + rng.NextRange(0, 100) as F64 * 0.01
+			let x1 = rng.NextRange(-20, w + 20) as F64 + rng.NextRange(0, 100) as F64 * 0.01
+			let y1 = rng.NextRange(-20, h + 20) as F64 + rng.NextRange(0, 100) as F64 * 0.01
+			let th = 0.5 + rng.NextRange(0, 60) as F64 * 0.125
+			let col = Rgba(rng.NextRange(0, 256), rng.NextRange(0, 256), rng.NextRange(0, 256), rng.NextRange(1, 256))
+			if li % 3 == 0 {
+				let clip = ClipRect.New(
+					rng.NextRange(0, w / 2),
+					rng.NextRange(0, h / 2),
+					rng.NextRange(8, w),
+					rng.NextRange(8, h)
+				)
+				sFast.SetClip(clip)
+				sRef.SetClip(clip)
+			} else {
+				sFast.ResetClip()
+				sRef.ResetClip()
+			}
+			sFast.DrawLineAA(x0, y0, x1, y1, th, col)
+			RefDrawLineAA(var sRef, x0, y0, x1, y1, th, col)
+			li += 1
+		}
+	}
+
+	var idx = 0
+	for idx < w * h {
+		t.Equal(bufFast[idx], bufRef[idx])
+		idx += 1
+	}
+}
+
+@Test
+fun TestSimd3TierUnalignedTailsAndOffsets(t: ^testing.Test) {
+	let lengths: Array[I64, 16] = [0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+	let offsets: Array[I64, 8] = [0, 1, 2, 3, 5, 7, 15, 17]
+	var srcArr: Array[U8, 512] = Array.Zero()
+	var k = 0
+	for k < 512 {
+		srcArr[k] = (k * 97 + 41 & 0xff) as U8
+		k += 1
+	}
+
+	var oi = 0
+	for oi < offsets.Len() {
+		let dOff = offsets[oi]
+		let sOff = offsets[(oi + 3) % offsets.Len()]
+		var li = 0
+		for li < lengths.Len() {
+			let n = lengths[li]
+			var actual: Array[U8, 512] = Array.Zero()
+			var expected: Array[U8, 512] = Array.Zero()
+			var j = 0
+			for j < n {
+				expected[dOff + j] = srcArr[sOff + j]
+				j += 1
+			}
+			let dstSlice = unsafe { MutSlice[U8].FromRaw(actual.AsPtr(), actual.Len()) }
+			CopyBytesSpanSimd(dstSlice, dOff, srcArr.AsSlice(), sOff, n)
+			var i = 0
+			for i < 512 {
+				t.Equal(actual[i], expected[i])
+				i += 1
+			}
+
+			// Also test FillRgbaSpanSimd with tail lengths > 32
+			var fAct: Array[U8, 512] = Array.Zero()
+			var fExp: Array[U8, 512] = Array.Zero()
+			var p = 0
+			for p < n {
+				let b = dOff + p * 4
+				fExp[b] = 0x1au8
+				fExp[b + 1] = 0x2bu8
+				fExp[b + 2] = 0x3cu8
+				fExp[b + 3] = 0x4du8
+				p += 1
+			}
+			let fSlice = unsafe { MutSlice[U8].FromRaw(fAct.AsPtr(), fAct.Len()) }
+			FillRgbaSpanSimd(fSlice, dOff, n, 0x1au8, 0x2bu8, 0x3cu8, 0x4du8)
+			i = 0
+			for i < 512 {
+				t.Equal(fAct[i], fExp[i])
+				i += 1
+			}
+			li += 1
+		}
+		oi += 1
+	}
+
+	// Verify 129-byte copy and FillPat32Ptr directly
+	var bigAct: Array[U8, 256] = Array.Zero()
+	var bigExp: Array[U8, 256] = Array.Zero()
+	var pat32: Array[U8, 32] = Array.Zero()
+	var pi = 0
+	for pi < 32 {
+		pat32[pi] = (pi * 7 + 3) as U8
+		pi += 1
+	}
+	var bi = 0
+	for bi < 129 {
+		bigExp[3 + bi] = pat32[bi & 31]
+		bi += 1
+	}
+	unsafe {
+		FillPat32Ptr(bigAct.AsPtr() + 3, 129, pat32.AsPtr())
+	}
+	bi = 0
+	for bi < 256 {
+		t.Equal(bigAct[bi], bigExp[bi])
+		bi += 1
+	}
+
+	// CopyBytesPtrSimd 129 bytes unaligned
+	var cAct: Array[U8, 256] = Array.Zero()
+	var cExp: Array[U8, 256] = Array.Zero()
+	bi = 0
+	for bi < 129 {
+		cExp[5 + bi] = srcArr[7 + bi]
+		bi += 1
+	}
+	unsafe {
+		CopyBytesPtrSimd(cAct.AsPtr() + 5, srcArr.AsPtr() + 7, 129)
+	}
+	bi = 0
+	for bi < 256 {
+		t.Equal(cAct[bi], cExp[bi])
+		bi += 1
+	}
+}
+
+@Test
+fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
+	let dw = 32
+	let dh = 24
+	let sw = 6
+	let sh = 4
+	let sStride = 9
+	var srcBuf: List[U32] = List[U32].WithCapacity(sStride * sh)
+	var sy = 0
+	for sy < sh {
+		var sx = 0
+		for sx < sStride {
+			if sx < sw {
+				let a = if (sx + sy) % 3 == 0 {
+					0
+				} else if (sx + sy) % 3 == 1 {
+					128
+				} else {
+					255
+				}
+				srcBuf.Push(Rgba(sx * 40, sy * 60, 180, a))
+			} else {
+				srcBuf.Push(0xdeadbeefu32) // stride padding
+			}
+			sx += 1
+		}
+		sy += 1
+	}
+
+	let bg = Rgba(25, 50, 75, 255)
+	var canvas = CanvasRgba.NewFilled(dw, dh, bg)
+	// Opaque blit with negative offset clipping and custom stride
+	canvas.BlitRgbaBuffer(-2, -1, srcBuf.AsSlice(), sw, sh, sStride, false)
+	var y = 0
+	for y < dh {
+		var x = 0
+		for x < dw {
+			let exp = if x < sw - 2 && y < sh - 1 {
+				srcBuf[(y + 1) * sStride + (x + 2)]
+			} else {
+				bg
+			}
+			t.Equal(canvas.GetPixel(x, y), exp)
+			x += 1
+		}
+		y += 1
+	}
+
+	// Alpha blit with clipping and custom stride
+	canvas.ResetClip()
+	canvas.ClearAll(bg)
+	canvas.BlitRgbaBuffer(5, 4, srcBuf.AsSlice(), sw, sh, sStride, true)
+	y = 0
+	for y < dh {
+		var x = 0
+		for x < dw {
+			let exp = if x >= 5 && x < 5 + sw && y >= 4 && y < 4 + sh {
+				RefAlphaBlendRgba(bg, srcBuf[(y - 4) * sStride + (x - 5)])
+			} else {
+				bg
+			}
+			t.Equal(canvas.GetPixel(x, y), exp)
+			x += 1
+		}
+		y += 1
+	}
+
+	// Adversarial invalid arguments must not panic or modify buffer
+	var snap = canvas.Pixels()
+	let emptySlice: Array[U32, 0] = []
+	canvas.BlitRgbaBuffer(0, 0, emptySlice.AsSlice(), 4, 4, 4, false)
+	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), 0, 4, 4, false)
+	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), 4, -1, 4, true)
+	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), 6, 4, 5, false) // stride < srcW
+	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), 6, I64_MAX_VAL, 9, false) // overflow guard
+	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), I64_MAX_VAL, 1, I64_MAX_VAL, true)
+	canvas.BlitRgbaBuffer(I64_MAX_VAL - 1, 0, srcBuf.AsSlice(), 6, 4, 9, false)
+	canvas.BlitRgbaBuffer(0, I64_MAX_VAL - 1, srcBuf.AsSlice(), 6, 4, 9, true)
+	var pi = 0
+	for pi < dw * dh {
+		t.Equal(canvas.GetPixel(pi % dw, pi / dw), snap[pi])
+		pi += 1
+	}
+
+	// Self-overlap blit on SurfaceRgba for both opaque and alpha-blended (4 shift directions)
+	let ow = 24
+	let oh = 16
+	var orig: List[U32] = List[U32].WithCapacity(ow * oh)
+	y = 0
+	for y < oh {
+		var x = 0
+		for x < ow {
+			orig.Push(Rgba(x * 10, y * 14, (x + y) * 5, if (x + y) % 2 == 0 { 255 } else { 150 }))
+			x += 1
+		}
+		y += 1
+	}
+	let dxs: Array[I64, 4] = [3, -3, 0, 0]
+	let dys: Array[I64, 4] = [0, 0, 2, -2]
+	var si = 0
+	for si < 4 {
+		let dx = dxs[si]
+		let dy = dys[si]
+		var workOp: List[U32] = List[U32].WithCapacity(ow * oh)
+		workOp.AppendAll(orig)
+		fixed (workOp) {
+			var s = unsafe { SurfaceRgba.FromRaw(workOp.AsPtr(), workOp.Len(), ow, oh) }
+			let view = workOp.AsSlice()[4 * ow + 4..workOp.Len()]
+			s.BlitRgbaBuffer(4 + dx, 4 + dy, view, 12, 8, ow, false)
+		}
+		y = 0
+		for y < oh {
+			var x = 0
+			for x < ow {
+				let inDst = x >= 4 + dx && x < 16 + dx && y >= 4 + dy && y < 12 + dy
+				let exp = if inDst {
+					orig[(y - dy) * ow + (x - dx)]
+				} else {
+					orig[y * ow + x]
+				}
+				t.Equal(workOp[y * ow + x], exp)
+				x += 1
+			}
+			y += 1
+		}
+
+		var workAl: List[U32] = List[U32].WithCapacity(ow * oh)
+		workAl.AppendAll(orig)
+		fixed (workAl) {
+			var s = unsafe { SurfaceRgba.FromRaw(workAl.AsPtr(), workAl.Len(), ow, oh) }
+			let view = workAl.AsSlice()[4 * ow + 4..workAl.Len()]
+			s.BlitRgbaBuffer(4 + dx, 4 + dy, view, 12, 8, ow, true)
+		}
+		y = 0
+		for y < oh {
+			var x = 0
+			for x < ow {
+				let inDst = x >= 4 + dx && x < 16 + dx && y >= 4 + dy && y < 12 + dy
+				let exp = if inDst {
+					RefAlphaBlendRgba(orig[y * ow + x], orig[(y - dy) * ow + (x - dx)])
+				} else {
+					orig[y * ow + x]
+				}
+				t.Equal(workAl[y * ow + x], exp)
+				x += 1
+			}
+			y += 1
+		}
+		si += 1
+	}
+}
+
+@Test
+fun TestScaledBlitFixedPointAndExtremeGuards(t: ^testing.Test) {
+	let sw = 5
+	let sh = 3
+	var srcBuf: List[U32] = List[U32].WithCapacity(sw * sh)
+	var sy = 0
+	for sy < sh {
+		var sx = 0
+		for sx < sw {
+			srcBuf.Push(Rgba(sx * 60, sy * 100, 120, 255))
+			sx += 1
+		}
+		sy += 1
+	}
+	let dw = 17
+	let dh = 11
+	var dstNear: List[U32] = List[U32].WithCapacity(dw * dh)
+	var dstBilin: List[U32] = List[U32].WithCapacity(dw * dh)
+	FillRgbaPixels(var dstNear, COLOR_BLACK, dw * dh)
+	FillRgbaPixels(var dstBilin, COLOR_BLACK, dw * dh)
+
+	fixed (srcBuf, dstNear, dstBilin) {
+		let src = unsafe { SurfaceRgba.FromRaw(srcBuf.AsPtr(), srcBuf.Len(), sw, sh) }
+		var sn = unsafe {
+			SurfaceRgba.FromRaw(dstNear.AsPtr(), dstNear.Len(), dw, dh)
+		}
+		var sb = unsafe {
+			SurfaceRgba.FromRaw(dstBilin.AsPtr(), dstBilin.Len(), dw, dh)
+		}
+
+		// Non-integer nearest matches exact formula
+		sn.BlitScaledNearest(0, 0, dw, dh, src)
+		var y = 0
+		for y < dh {
+			var x = 0
+			for x < dw {
+				let esx = MinI64(x * sw / dw, sw - 1)
+				let esy = MinI64(y * sh / dh, sh - 1)
+				t.Equal(sn.GetPixel(x, y), src.GetPixel(esx, esy))
+				x += 1
+			}
+			y += 1
+		}
+
+		// Bilinear edges match source corner colors (no black border)
+		sb.BlitScaledBilinear(0, 0, dw, dh, src)
+		t.Equal(sb.GetPixel(0, 0), src.GetPixel(0, 0))
+		t.Equal(sb.GetPixel(dw - 1, 0), src.GetPixel(sw - 1, 0))
+		t.Equal(sb.GetPixel(0, dh - 1), src.GetPixel(0, sh - 1))
+		t.Equal(sb.GetPixel(dw - 1, dh - 1), src.GetPixel(sw - 1, sh - 1))
+
+		// Extreme destination dimensions and disjoint clips must not overflow or panic
+		sn.BlitScaledNearest(0, 0, I64_MAX_VAL, I64_MAX_VAL, src)
+		sb.BlitScaledBilinear(0, 0, I64_MAX_VAL, I64_MAX_VAL, src)
+		sn.BlitScaledNearest(1000, 1000, 64, 64, src)
+		sb.BlitScaledBilinear(-1000, -1000, 64, 64, src)
+
+		// Extreme DrawLineAA coords must remain safe
+		sn.ClearAll(COLOR_WHITE)
+		sn.DrawLineAA(-1e12, -1e12, 1e12, 1e12, 2.0, COLOR_BLACK)
+		sn.DrawLineAA(0.0 / 0.0, 0.0, 10.0, 10.0, 2.0, COLOR_RED)
+		sn.DrawLineAA(0.0, 1.0 / 0.0, 10.0, 10.0, 2.0, COLOR_RED)
+	}
+}
+
+@Test
+fun TestBlendRectOpaqueAndTranslucentPaths(t: ^testing.Test) {
+	let w = 20
+	let h = 16
+	var buf: List[U32] = List[U32].WithCapacity(w * h)
+	FillRgbaPixels(var buf, Rgba(100, 150, 200, 255), w * h)
+	fixed (buf) {
+		var s = unsafe { SurfaceRgba.FromRaw(buf.AsPtr(), buf.Len(), w, h) }
+		s.SetPixel(5, 5, Rgba(10, 20, 30, 0))
+		s.SetPixel(6, 5, Rgba(40, 80, 120, 128))
+		let src = Rgba(220, 60, 40, 160)
+		s.BlendRect(4, 4, 6, 4, src)
+		t.Equal(s.GetPixel(4, 4), RefAlphaBlendRgba(Rgba(100, 150, 200, 255), src))
+		t.Equal(s.GetPixel(5, 5), src)
+		t.Equal(s.GetPixel(6, 5), RefAlphaBlendRgba(Rgba(40, 80, 120, 128), src))
+		t.Equal(s.GetPixel(0, 0), Rgba(100, 150, 200, 255))
+	}
+}
+
+@Test
+fun TestStressFramebuffer1280x720(t: ^testing.Test) {
+	let fw = 1280
+	let fh = 720
+	var fb: List[U32] = List[U32].WithCapacity(fw * fh)
+	var sprite: List[U32] = List[U32].WithCapacity(128 * 128)
+	var scaled: List[U32] = List[U32].WithCapacity(256 * 256)
+	FillRgbaPixels(var fb, COLOR_BLACK, fw * fh)
+	FillRgbaPixels(var sprite, Rgba(80, 160, 240, 180), 128 * 128)
+	FillRgbaPixels(var scaled, COLOR_BLACK, 256 * 256)
+
+	let bg = Rgba(16, 24, 32, 255)
+	fixed (fb, sprite, scaled) {
+		var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), fw, fh) }
+		let sprSurf = unsafe {
+			SurfaceRgba.FromRaw(sprite.AsPtr(), sprite.Len(), 128, 128)
+		}
+		var sclSurf = unsafe {
+			SurfaceRgba.FromRaw(scaled.AsPtr(), scaled.Len(), 256, 256)
+		}
+		let sprSlice = sprite.AsSlice()
+
+		var frame = 0
+		for frame < 4 {
+			s.ClearAll(bg)
+			s.BlitRgbaBuffer(frame * 16, frame * 8, sprSlice, 128, 128, 128, true)
+			s.BlendRect(300, 200, 200, 150, Rgba(220, 80, 60, 120))
+			s.DrawLineAA(0.0, 0.0, (fw - 1) as F64, (fh - 1) as F64, 2.5, Rgba(255, 255, 255, 220))
+			sclSurf.BlitScaledBilinear(0, 0, 256, 256, sprSurf)
+			frame += 1
+		}
+
+		// Verify invariants after stress passes
+		t.Equal(s.GetPixel(0, fh - 1), bg)
+		t.Equal(s.GetPixel(350, 250), RefAlphaBlendRgba(bg, Rgba(220, 80, 60, 120)))
+		t.Equal(sclSurf.GetPixel(128, 128), Rgba(80, 160, 240, 180))
+		t.Assert(s.GetPixel(640, 360) != bg, "diagonal DrawLineAA should touch center pixel")
+	}
+}
+
+@Test
+fun TestDrawLineAAScalingLaw100Vs1000(t: ^testing.Test) {
+	let w = 1024
+	let h = 1024
+	var fb: List[U32] = List[U32].WithCapacity(w * h)
+	FillRgbaPixels(var fb, COLOR_BLACK, w * h)
+	fixed (fb) {
+		var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), w, h) }
+		let d100 = 70.710678
+		let d1000 = 707.10678
+		// Warm up once
+		s.DrawLineAA(10.0, 10.0, 10.0 + d100, 10.0 + d100, 2.5, COLOR_WHITE)
+		s.DrawLineAA(10.0, 10.0, 10.0 + d1000, 10.0 + d1000, 2.5, COLOR_WHITE)
+
+		let iters = 200
+		let t0 = time.NowNanos()
+		var i = 0
+		for i < iters {
+			s.DrawLineAA(10.0, 10.0, 10.0 + d100, 10.0 + d100, 2.5, COLOR_CYAN)
+			i += 1
+		}
+		let ns100 = MaxI64(1, time.ElapsedNanos(t0))
+
+		let t1 = time.NowNanos()
+		i = 0
+		for i < iters {
+			s.DrawLineAA(10.0, 10.0, 10.0 + d1000, 10.0 + d1000, 2.5, COLOR_CYAN)
+			i += 1
+		}
+		let ns1000 = time.ElapsedNanos(t1)
+
+		// Tight scan range keeps 10x diagonal length scaling near linear (<= 15x).
+		let ratio = ns1000 as F64 / ns100 as F64
+		t.Assert(ratio <= 15.0, "DrawLineAA t(1000)/t(100) must be <= 15.0")
+		t.Equal(s.GetPixel(10, 10), COLOR_CYAN)
+	}
+}

@@ -100,7 +100,9 @@ def SurfaceRgba {
 	/// Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
 	@NoGC
 	pub fun ClearAll(var self, color: U32) {
-		if self.width <= 0 || self.height <= 0 { return }
+		if self.width <= 0 || self.height <= 0 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		if self.width == self.stride {
 			// SAFETY: tightly packed validated surface holds `width * height` `U32` elements.
@@ -122,7 +124,9 @@ def SurfaceRgba {
 	/// Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
 	@NoGC
 	pub fun SetPixel(var self, x: I64, y: I64, color: U32) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		// SAFETY: `self.clip` is always clamped to `(0, 0, self.width, self.height)`.
 		unsafe {
@@ -133,7 +137,9 @@ def SurfaceRgba {
 	/// Alpha-blends `src` over the destination pixel at `(x, y)` using `AlphaBlendRgba`.
 	@NoGC
 	pub fun BlendPixel(var self, x: I64, y: I64, src: U32) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		let idx = y * self.stride + x
 		// SAFETY: `self.clip` is always clamped to `(0, 0, self.width, self.height)`.
@@ -147,7 +153,9 @@ def SurfaceRgba {
 	/// Reads the pixel at `(x, y)`, returning `0u32` if `(x, y)` is outside surface bounds.
 	@NoGC
 	pub fun GetPixel(self, x: I64, y: I64) -> U32 {
-		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u32 }
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return 0u32
+		}
 		let ptr = self.buf.AsPtr()
 		// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
 		unsafe {
@@ -169,11 +177,17 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U32) {
-		if w <= 0 || self.clip.IsEmpty() { return }
-		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		if w <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if y < self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
 		let x0 = MaxI64(x, self.clip.x)
 		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
-		if x0 >= x1 { return }
+		if x0 >= x1 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		let base = y * self.stride
 		// SAFETY: `y` and `[x0, x1)` are clamped to `self.clip` which lies inside surface bounds.
@@ -184,11 +198,17 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U32) {
-		if h <= 0 || self.clip.IsEmpty() { return }
-		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		if h <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if x < self.clip.x || x >= self.clip.x + self.clip.w {
+			return
+		}
 		let y0 = MaxI64(y, self.clip.y)
 		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
-		if y0 >= y1 { return }
+		if y0 >= y1 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		var idx = y0 * self.stride + x
 		var row = y0
@@ -204,7 +224,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U32) {
-		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) {
+			return
+		}
 		if y0 == y1 {
 			self.HLine(MinI64(x0, x1), y0, AbsI64(x1 - x0) + 1, color)
 			return
@@ -222,7 +244,9 @@ def SurfaceRgba {
 		var err = dx + dy
 		for {
 			self.SetPixel(cx, cy, color)
-			if cx == x1 && cy == y1 { break }
+			if cx == x1 && cy == y1 {
+				break
+			}
 			let e2 = err * 2
 			if e2 >= dy {
 				err += dy
@@ -237,7 +261,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		if w == 1 {
 			self.VLine(x, y, h, color)
 			return
@@ -256,9 +282,13 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U32) {
-		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
-		if area.IsEmpty() { return }
+		if area.IsEmpty() {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		if area.w == self.stride {
 			// SAFETY: `area` is clamped to `self.clip` and full stride allows contiguous fill.
@@ -281,16 +311,29 @@ def SurfaceRgba {
 	/// Alpha-blends a filled rectangle `[x, x + w) x [y, y + h)` using `AlphaBlendRgba`.
 	@NoGC
 	pub fun BlendRect(var self, x: I64, y: I64, w: I64, h: I64, src: U32) {
-		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let sa = RgbaToA(src)
-		if sa == 0u8 { return }
+		if sa == 0u8 {
+			return
+		}
 		if sa == 255u8 {
 			self.FillRect(x, y, w, h, src)
 			return
 		}
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
-		if area.IsEmpty() { return }
+		if area.IsEmpty() {
+			return
+		}
 		let ptr = self.buf.AsPtr()
+		let saI = sa as I64
+		let invSa = 255 - saI
+		let sr = RgbaToR(src) as I64
+		let sg = RgbaToG(src) as I64
+		let sb = RgbaToB(src) as I64
+		let sRBsa = ((sr << 16) | sb) * saI
+		let sgSa = sg * saI
 		let x1 = area.x + area.w
 		let y1 = area.y + area.h
 		var row = area.y
@@ -301,9 +344,17 @@ def SurfaceRgba {
 				let idx = base + col
 				// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
 				let dst = unsafe { ptr[idx] }
+				let da = RgbaToA(dst) as I64
+				let outPx = if da >= 255 {
+					AlphaBlendRgbaPreOverOpaque(dst, sRBsa, sgSa, invSa)
+				} else if da <= 0 {
+					src
+				} else {
+					AlphaBlendRgba(dst, src)
+				}
 				// SAFETY: same validated index `idx`.
 				unsafe {
-					ptr[idx] = AlphaBlendRgba(dst, src)
+					ptr[idx] = outPx
 				}
 				col += 1
 			}
@@ -313,7 +364,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.DrawRect(x, y, w, h, color)
@@ -362,7 +415,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U32) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.FillRect(x, y, w, h, color)
@@ -402,7 +457,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, color)
 			return
@@ -443,7 +500,9 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U32) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, color)
 			return
@@ -484,12 +543,16 @@ def SurfaceRgba {
 
 	@NoGC
 	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U32) {
-		if self.clip.IsEmpty() { return }
+		if self.clip.IsEmpty() {
+			return
+		}
 		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
 		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
 		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
 		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
 		if area == 0 {
 			self.DrawLine(x0, y0, x1, y1, color)

@@ -36,7 +36,9 @@ def[T] MutSlice[T] {
 
 	@NoGC
 	pub fun Get(self, idx: I64) -> ?T {
-		if idx < 0 || idx >= self.len { return Option[T].None }
+		if idx < 0 || idx >= self.len {
+			return Option[T].None
+		}
 		// SAFETY: `0 <= idx < self.len`, so `self.ptr[idx]` is within the slice bounds.
 		let v = unsafe { self.ptr[idx] }
 		Option[T].Some(v)
@@ -44,7 +46,9 @@ def[T] MutSlice[T] {
 
 	@NoGC
 	pub fun Set(var self, idx: I64, val: T) -> Bool {
-		if idx < 0 || idx >= self.len { return false }
+		if idx < 0 || idx >= self.len {
+			return false
+		}
 		// SAFETY: `0 <= idx < self.len`, so `self.ptr[idx]` is within the slice bounds.
 		unsafe {
 			self.ptr[idx] = val
@@ -67,10 +71,14 @@ def[T] MutSlice[T] {
 	/// Returns a clamped sub-slice view `[start, end)` sharing the same backing memory.
 	@NoGC
 	pub fun Sub(self, start: I64, end: I64) -> MutSlice[T] {
-		if self.len <= 0 { return MutSlice[T].Empty() }
+		if self.len <= 0 {
+			return MutSlice[T].Empty()
+		}
 		let s = ClampI64(start, 0, self.len)
 		let e = ClampI64(end, s, self.len)
-		if e <= s { return MutSlice[T].Empty() }
+		if e <= s {
+			return MutSlice[T].Empty()
+		}
 		// SAFETY: `0 <= s < e <= self.len`, so `self.ptr + s` stays inside the allocation with `e - s` valid elements.
 		MutSlice[T]{ ptr: unsafe { self.ptr + s }; len: e - s }
 	}

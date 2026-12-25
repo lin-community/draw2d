@@ -1,0 +1,61 @@
+// --- `@NoGC` Monochrome Triangle Primitives (`SurfaceMono`) ---
+
+def SurfaceMono {
+	@NoGC
+	pub fun DrawTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
+		self.DrawLine(x0, y0, x1, y1, on)
+		self.DrawLine(x1, y1, x2, y2, on)
+		self.DrawLine(x2, y2, x0, y0, on)
+	}
+
+	@NoGC
+	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, on: Bool) {
+		if self.clip.IsEmpty() {
+			return
+		}
+		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
+		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
+		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
+		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
+		if minX > maxX || minY > maxY {
+			return
+		}
+		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+		if area == 0 {
+			self.DrawLine(x0, y0, x1, y1, on)
+			self.DrawLine(x1, y1, x2, y2, on)
+			self.DrawLine(x2, y2, x0, y0, on)
+			return
+		}
+		let ax = x0
+		let ay = y0
+		let bx = if area > 0 { x1 } else { x2 }
+		let by = if area > 0 { y1 } else { y2 }
+		let cx = if area > 0 { x2 } else { x1 }
+		let cy = if area > 0 { y2 } else { y1 }
+		let dx01 = bx - ax
+		let dy01 = by - ay
+		let dx12 = cx - bx
+		let dy12 = cy - by
+		let dx20 = ax - cx
+		let dy20 = ay - cy
+
+		var py = minY
+		for py <= maxY {
+			var e01 = dx01 * (py - ay) - dy01 * (minX - ax)
+			var e12 = dx12 * (py - by) - dy12 * (minX - bx)
+			var e20 = dx20 * (py - cy) - dy20 * (minX - cx)
+			var px = minX
+			for px <= maxX {
+				if e01 >= 0 && e12 >= 0 && e20 >= 0 {
+					self.WritePixelUnchecked(px, py, on)
+				}
+				e01 -= dy01
+				e12 -= dy12
+				e20 -= dy20
+				px += 1
+			}
+			py += 1
+		}
+	}
+}

@@ -17,7 +17,10 @@ fun ExerciseAaAndBlitNoGc() -> Bool {
 	dst.DrawLineAA(10.0, 50.0, 26.0, 42.0, 2.0, COLOR_BLACK)
 	dst.FillTriangleAA(14.0, 14.0, 8.0, 24.0, 20.0, 24.0, COLOR_BLUE)
 
-	var maskArr: Array[U8, 16] = [0u8, 64u8, 128u8, 255u8, 64u8, 128u8, 192u8, 255u8, 128u8, 192u8, 255u8, 128u8, 255u8, 128u8, 64u8, 0u8]
+	var maskArr: Array[U8, 16] = [
+		0u8, 64u8, 128u8, 255u8, 64u8, 128u8, 192u8, 255u8, 128u8, 192u8, 255u8, 128u8, 255u8,
+		128u8, 64u8, 0u8
+	]
 	dst.BlitAlphaMask(4, 4, maskArr.AsSlice(), 4, 4, COLOR_BLACK)
 	dst.BlitAlphaMaskStride(10, 4, maskArr.AsSlice(), 3, 3, 4, COLOR_RED)
 
@@ -190,7 +193,10 @@ fun TestStrokeCircleAaDiagonalContinuity(t: ^testing.Test) {
 			}
 			dy += 1
 		}
-		t.Assert(covered, "StrokeCircleAA ring must be continuous at all 8 octant directions including 45-degree diagonals")
+		t.Assert(
+			covered,
+			"StrokeCircleAA ring must be continuous at all 8 octant directions including 45-degree diagonals"
+		)
 		step += 1
 	}
 }
@@ -237,7 +243,10 @@ fun TestBlitAlphaMaskDefensiveGuards(t: ^testing.Test) {
 	}
 
 	// Partial out-of-bounds clipping must blit only the visible intersection safely.
-	var validMask: Array[U8, 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8]
+	var validMask: Array[U8, 16] = [
+		255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+		255u8, 255u8, 255u8
+	]
 	surf.BlitAlphaMask(-2, -2, validMask.AsSlice(), 4, 4, COLOR_RED)
 	t.Equal(surf.GetPixel(0, 0), COLOR_RED)
 	t.Equal(surf.GetPixel(1, 1), COLOR_RED)
@@ -356,7 +365,9 @@ fun BenchPocketUiFrame480x800(b: ^testing.Bench) {
 	// Populate a simple LCD game scene once.
 	let initLcd = st.lcd
 	fixed (initLcd) {
-		var lcdSurf = unsafe { SurfaceRgba.FromRaw(initLcd.AsPtr(), initLcd.Len(), 160, 144) }
+		var lcdSurf = unsafe {
+			SurfaceRgba.FromRaw(initLcd.AsPtr(), initLcd.Len(), 160, 144)
+		}
 		lcdSurf.FillRect(0, 0, 160, 144, Rgba(155, 188, 15, 255))
 		lcdSurf.FillRect(16, 20, 24, 24, Rgba(15, 56, 15, 255))
 		lcdSurf.FillCircle(96, 72, 14, Rgba(48, 98, 48, 255))

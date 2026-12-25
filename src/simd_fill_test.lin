@@ -208,8 +208,15 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 			var buf32: List[U32] = List[U32].WithCapacity(total)
 			FillRgbaPixels(var buf32, bg32, total)
 			fixed (buf32) {
-				var s = unsafe { SurfaceRgba.FromRaw(buf32.AsPtr(), buf32.Len(), surfW, surfH) }
-				s = SurfaceRgba.NewWithStride(unsafe { MutSlice[U32].FromRaw(buf32.AsPtr(), buf32.Len()) }, surfW, surfH, surfStride)
+				var s = unsafe {
+					SurfaceRgba.FromRaw(buf32.AsPtr(), buf32.Len(), surfW, surfH)
+				}
+				s = SurfaceRgba.NewWithStride(
+					unsafe { MutSlice[U32].FromRaw(buf32.AsPtr(), buf32.Len()) },
+					surfW,
+					surfH,
+					surfStride
+				)
 				s.SetClip(ClipRect.New(cx, 1, w, 3))
 				s.FillRect(0, 0, surfW, surfH, fg32)
 				s.SetClip(ClipRect.New(cx, 5, w, 1))
@@ -250,7 +257,12 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 			var buf16: List[U16] = List[U16].WithCapacity(total)
 			Fill565Pixels(var buf16, bg16, total)
 			fixed (buf16) {
-				var s = Surface565.NewWithStride(unsafe { MutSlice[U16].FromRaw(buf16.AsPtr(), buf16.Len()) }, surfW, surfH, surfStride)
+				var s = Surface565.NewWithStride(
+					unsafe { MutSlice[U16].FromRaw(buf16.AsPtr(), buf16.Len()) },
+					surfW,
+					surfH,
+					surfStride
+				)
 				s.SetClip(ClipRect.New(cx, 1, w, 3))
 				s.FillRect(0, 0, surfW, surfH, fg16)
 				s.SetClip(ClipRect.New(cx, 5, w, 1))
@@ -323,7 +335,11 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 				var rx = 0
 				for rx < ow {
 					let inDst = rx >= 4 + dx && rx < 25 + dx && ry >= 4 + dy && ry < 11 + dy
-					let exp = if inDst { orig[(ry - dy) * ow + (rx - dx)] } else { orig[ry * ow + rx] }
+					let exp = if inDst {
+						orig[(ry - dy) * ow + (rx - dx)]
+					} else {
+						orig[ry * ow + rx]
+					}
 					t.Equal(s.GetPixel(rx, ry), exp)
 					rx += 1
 				}
@@ -360,7 +376,11 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 				var rx = 0
 				for rx < ow {
 					let inDst = rx >= 4 + dx && rx < 25 + dx && ry >= 4 + dy && ry < 11 + dy
-					let exp = if inDst { orig16[(ry - dy) * ow + (rx - dx)] } else { orig16[ry * ow + rx] }
+					let exp = if inDst {
+						orig16[(ry - dy) * ow + (rx - dx)]
+					} else {
+						orig16[ry * ow + rx]
+					}
 					t.Equal(s.GetPixel(rx, ry), exp)
 					rx += 1
 				}

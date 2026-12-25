@@ -1,0 +1,93 @@
+// --- Internal `@NoGC` Non-x86_64 SIMD Kernels (`core.simd.U8x16`, exact HEAD~1 loop shape) ---
+@file:NoGC
+@file:When(BuildTarget.ARCH != .X86_64)
+
+import core.simd
+
+// SAFETY: caller guarantees `dstPtr` is valid for `byteLen` bytes and `patPtr` holds 16 readable repeating bytes.
+unsafe fun FillPat16Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
+	var i = 0
+	if byteLen >= 16 {
+		// SAFETY: `patPtr` holds 16 readable bytes; uses `Load` to avoid ARM64 `U8x16_New` gap.
+		let vec = unsafe { simd.U8x16.Load(patPtr) }
+		let end16 = byteLen - 16
+		for i <= end16 {
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vec.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen` and `0 <= (i & 15) < 16`.
+		unsafe {
+			dstPtr[i] = patPtr[i & 15]
+		}
+		i += 1
+	}
+}
+
+// SAFETY: caller guarantees `dstPtr` is valid for `byteLen` bytes and `patPtr` holds 32 readable repeating bytes.
+unsafe fun FillPat32Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
+	if byteLen <= 0 {
+		return
+	}
+	var i = 0
+	if byteLen >= 32 {
+		// SAFETY: `patPtr` holds 32 readable bytes; uses `Load` to avoid ARM64 `U8x16_New` gap.
+		let vecLo = unsafe { simd.U8x16.Load(patPtr) }
+		let vecHi = unsafe { simd.U8x16.Load(patPtr + 16) }
+		let end32 = byteLen - 32
+		for i <= end32 {
+			// SAFETY: `0 <= i <= byteLen - 32`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vecLo.Store(dstPtr + i)
+				vecHi.Store(dstPtr + i + 16)
+			}
+			i += 32
+		}
+	}
+	if byteLen - i >= 16 {
+		// SAFETY: `i` is a multiple of 32 and `i + 16 <= byteLen`.
+		let vecLo = unsafe { simd.U8x16.Load(patPtr) }
+		// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
+		unsafe {
+			vecLo.Store(dstPtr + i)
+		}
+		i += 16
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen` and `0 <= (i & 31) < 32`.
+		unsafe {
+			dstPtr[i] = patPtr[i & 31]
+		}
+		i += 1
+	}
+}
+
+// SAFETY: caller guarantees non-overlapping `dstPtr` and `srcPtr` valid for `byteLen` bytes (when `byteLen > 0`).
+unsafe fun CopyBytesPtrSimd(dstPtr: *U8, srcPtr: *U8, byteLen: I64) {
+	if byteLen <= 0 {
+		return
+	}
+	var i = 0
+	if byteLen >= 16 {
+		let end16 = byteLen - 16
+		for i <= end16 {
+			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated non-overlapping byte ranges.
+			unsafe {
+				let v = simd.U8x16.Load(srcPtr + i)
+				v.Store(dstPtr + i)
+			}
+			i += 16
+		}
+	}
+	for i < byteLen {
+		// SAFETY: `0 <= i < byteLen`, within caller-validated non-overlapping byte ranges.
+		unsafe {
+			dstPtr[i] = srcPtr[i]
+		}
+		i += 1
+	}
+}

@@ -1,0 +1,427 @@
+// --- `@NoGC` Raw RGBA8888 Buffer Blit & Fixed-Point Scaled Blit ---
+
+@NoGC
+fun BilinearSampleRgbaBases(srcPtr: *U32, y0Base: I64, y1Base: I64, x0: I64, x1: I64, wx: I64, wy: I64) -> U32 {
+	// SAFETY: caller clamps `x0, x1` to `[0, src.width - 1]` and `y0Base, y1Base` to valid row starts.
+	let p00 = unsafe { srcPtr[y0Base + x0] }
+	// SAFETY: same validated source bounds.
+	let p10 = unsafe { srcPtr[y0Base + x1] }
+	// SAFETY: same validated source bounds.
+	let p01 = unsafe { srcPtr[y1Base + x0] }
+	// SAFETY: same validated source bounds.
+	let p11 = unsafe { srcPtr[y1Base + x1] }
+
+	let ix = 256 - wx
+	let iy = 256 - wy
+	let w00 = ix * iy
+	let w10 = wx * iy
+	let w01 = ix * wy
+	let w11 = wx * wy
+
+	let a00 = RgbaToA(p00) as I64
+	let a10 = RgbaToA(p10) as I64
+	let a01 = RgbaToA(p01) as I64
+	let a11 = RgbaToA(p11) as I64
+	if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
+		let r = (RgbaToR(p00) as I64 * w00 + RgbaToR(p10) as I64 * w10 + RgbaToR(p01) as I64 * w01 +
+			RgbaToR(p11) as I64 * w11 + 32768) >> 16
+		let g = (RgbaToG(p00) as I64 * w00 + RgbaToG(p10) as I64 * w10 + RgbaToG(p01) as I64 * w01 +
+			RgbaToG(p11) as I64 * w11 + 32768) >> 16
+		let b = (RgbaToB(p00) as I64 * w00 + RgbaToB(p10) as I64 * w10 + RgbaToB(p01) as I64 * w01 +
+			RgbaToB(p11) as I64 * w11 + 32768) >> 16
+		return Rgba(r, g, b, 255)
+	}
+	let wa00 = w00 * a00
+	let wa10 = w10 * a10
+	let wa01 = w01 * a01
+	let wa11 = w11 * a11
+	let waSum = wa00 + wa10 + wa01 + wa11
+	if waSum <= 0 {
+		return 0u32
+	}
+	let half = waSum >> 1
+	let r = (RgbaToR(p00) as I64 * wa00 + RgbaToR(p10) as I64 * wa10 + RgbaToR(p01) as I64 * wa01 +
+		RgbaToR(p11) as I64 * wa11 + half) / waSum
+	let g = (RgbaToG(p00) as I64 * wa00 + RgbaToG(p10) as I64 * wa10 + RgbaToG(p01) as I64 * wa01 +
+		RgbaToG(p11) as I64 * wa11 + half) / waSum
+	let b = (RgbaToB(p00) as I64 * wa00 + RgbaToB(p10) as I64 * wa10 + RgbaToB(p01) as I64 * wa01 +
+		RgbaToB(p11) as I64 * wa11 + half) / waSum
+	let a = (waSum + 32768) >> 16
+	Rgba(r, g, b, a)
+}
+
+def SurfaceRgba {
+	/// Blits a tightly packed or custom-stride RGBA8888 (`U32`, `0xRRGGBBAA`) buffer onto `self`
+	/// at `(dstX, dstY)` with clipping. When `blendAlpha == false`, uses SIMD copy; when `true`,
+	/// uses zero-division SWAR straight-alpha blending.
+	@NoGC
+	pub fun BlitRgbaBuffer(
+		var self,
+		dstX: I64,
+		dstY: I64,
+		src: Slice[U32],
+		srcW: I64,
+		srcH: I64,
+		srcStride: I64,
+		blendAlpha: Bool
+	) {
+		if self.clip.IsEmpty() || srcW <= 0 || srcH <= 0 || srcStride < srcW || src.IsEmpty() {
+			return
+		}
+		let srcLen = src.Len()
+		if srcLen < srcW || srcH - 1 > (srcLen - srcW) / srcStride {
+			return
+		}
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, srcW, srcH))
+		if dstArea.IsEmpty() {
+			return
+		}
+		let sX0 = dstArea.x - dstX
+		let sY0 = dstArea.y - dstY
+		let copyW = dstArea.w
+		let copyH = dstArea.h
+		let dstPtr = self.buf.AsPtr()
+		fixed (src) {
+			// SAFETY: `src` is pinned by `fixed` and non-empty for the duration of this block.
+			let srcPtr = unsafe { src.AsPtr() }
+			let dAddr = dstPtr as USize
+			let sAddr = srcPtr as USize
+			let mayAlias = RangesOverlap(dAddr, (self.buf.Len() * 4) as USize, sAddr, (srcLen * 4) as USize)
+			let dFirstAddr = dAddr + ((dstArea.y * self.stride + dstArea.x) * 4) as USize
+			let sFirstAddr = sAddr + ((sY0 * srcStride + sX0) * 4) as USize
+
+			if !blendAlpha {
+				let rowBytes = copyW * 4
+				if !mayAlias && copyW == self.stride && copyW == srcStride {
+					let dStart = dstArea.y * self.stride + dstArea.x
+					let sStart = sY0 * srcStride + sX0
+					// SAFETY: `dst` and `src` are non-overlapping and clamped to validated bounds.
+					unsafe {
+						CopyBytesPtrSimd((dstPtr + dStart) as *U8, (srcPtr + sStart) as *U8, rowBytes * copyH)
+					}
+					return
+				}
+				if mayAlias && dFirstAddr == sFirstAddr && self.stride == srcStride {
+					return
+				}
+				let revY = mayAlias && dFirstAddr > sFirstAddr
+				var r = 0
+				for r < copyH {
+					let ry = if revY { copyH - 1 - r } else { r }
+					let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+					let sBase = (sY0 + ry) * srcStride + sX0
+					let rowDAddr = dAddr + (dBase * 4) as USize
+					let rowSAddr = sAddr + (sBase * 4) as USize
+					if !mayAlias || !RangesOverlap(rowDAddr, rowBytes as USize, rowSAddr, rowBytes as USize) {
+						// SAFETY: row ranges are non-overlapping and clamped to validated bounds.
+						unsafe {
+							CopyBytesPtrSimd((dstPtr + dBase) as *U8, (srcPtr + sBase) as *U8, rowBytes)
+						}
+					} else {
+						let revX = rowDAddr > rowSAddr
+						var c = 0
+						for c < copyW {
+							let cx = if revX { copyW - 1 - c } else { c }
+							// SAFETY: `dBase + cx` and `sBase + cx` are within validated bounds.
+							unsafe {
+								dstPtr[dBase + cx] = srcPtr[sBase + cx]
+							}
+							c += 1
+						}
+					}
+					r += 1
+				}
+				return
+			}
+
+			let revY = mayAlias && dFirstAddr > sFirstAddr
+			var r = 0
+			for r < copyH {
+				let ry = if revY { copyH - 1 - r } else { r }
+				let dBase = (dstArea.y + ry) * self.stride + dstArea.x
+				let sBase = (sY0 + ry) * srcStride + sX0
+				let rowDAddr = dAddr + (dBase * 4) as USize
+				let rowSAddr = sAddr + (sBase * 4) as USize
+				let revX = mayAlias &&
+					RangesOverlap(rowDAddr, (copyW * 4) as USize, rowSAddr, (copyW * 4) as USize) &&
+					rowDAddr > rowSAddr
+				var c = 0
+				for c < copyW {
+					let cx = if revX { copyW - 1 - c } else { c }
+					// SAFETY: `sBase + cx` lies within validated `src` bounds.
+					let sp = unsafe { srcPtr[sBase + cx] }
+					let sa = RgbaToA(sp)
+					if sa == 255u8 {
+						// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
+						unsafe {
+							dstPtr[dBase + cx] = sp
+						}
+					} else if sa > 0u8 {
+						// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
+						let dp = unsafe { dstPtr[dBase + cx] }
+						// SAFETY: same validated destination index.
+						unsafe {
+							dstPtr[dBase + cx] = AlphaBlendRgba(dp, sp)
+						}
+					}
+					c += 1
+				}
+				r += 1
+			}
+		}
+	}
+
+	/// Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using sharp nearest-neighbor sampling.
+	@NoGC
+	pub fun BlitScaledNearest(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || dstW <= 0 || dstH <= 0 || src.width <= 0 || src.height <= 0 {
+			return
+		}
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, dstW, dstH))
+		if dstArea.IsEmpty() {
+			return
+		}
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let sw = src.width
+		let sh = src.height
+		let dstEndX = dstArea.x + dstArea.w
+		let dstEndY = dstArea.y + dstArea.h
+
+		if dstW % sw == 0 && dstH % sh == 0 {
+			let scaleX = dstW / sw
+			let scaleY = dstH / sh
+			if scaleX == 2 && scaleY == 2 && (dstArea.x - dstX) % 2 == 0 {
+				var dy = dstArea.y
+				for dy < dstEndY {
+					let sy = (dy - dstY) >> 1
+					let sBase = sy * src.stride
+					let dBase = dy * self.stride
+					var sx = (dstArea.x - dstX) >> 1
+					var dx = dstArea.x
+					let end2 = dstEndX - 1
+					for dx < end2 {
+						// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+						let px = unsafe { srcPtr[sBase + sx] }
+						// SAFETY: `dx` and `dx + 1` lie inside clipped `dstArea`.
+						unsafe {
+							dstPtr[dBase + dx] = px
+							dstPtr[dBase + dx + 1] = px
+						}
+						sx += 1
+						dx += 2
+					}
+					if dx < dstEndX {
+						// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+						let px = unsafe { srcPtr[sBase + sx] }
+						// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+						unsafe {
+							dstPtr[dBase + dx] = px
+						}
+					}
+					dy += 1
+				}
+				return
+			}
+			var dy = dstArea.y
+			for dy < dstEndY {
+				let sy = (dy - dstY) / scaleY
+				let sBase = sy * src.stride
+				let dBase = dy * self.stride
+				var dx = dstArea.x
+				for dx < dstEndX {
+					let relX = dx - dstX
+					let sx = relX / scaleX
+					let runLeft = scaleX - relX % scaleX
+					let runEnd = MinI64(dx + runLeft, dstEndX)
+					// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+					let px = unsafe { srcPtr[sBase + sx] }
+					for dx < runEnd {
+						// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+						unsafe {
+							dstPtr[dBase + dx] = px
+						}
+						dx += 1
+					}
+				}
+				dy += 1
+			}
+			return
+		}
+
+		// 16.16 fixed-point accumulator fast path (no inner-loop division, overflow-guarded).
+		if sw <= 16384 && sh <= 16384 && dstW <= 1048576 && dstH <= 1048576 &&
+				(sw << 16) >= dstW && (sh << 16) >= dstH {
+			let stepX = (sw << 16) / dstW
+			let stepY = (sh << 16) / dstH
+			let relX0 = dstArea.x - dstX
+			let relY0 = dstArea.y - dstY
+			let fxStart = ((relX0 * sw) << 16) / dstW
+			var fy = ((relY0 * sh) << 16) / dstH
+			let maxSx = sw - 1
+			let maxSy = sh - 1
+			var dy = dstArea.y
+			for dy < dstEndY {
+				let sy = MinI64(fy >> 16, maxSy)
+				let sBase = sy * src.stride
+				let dBase = dy * self.stride
+				var fx = fxStart
+				var dx = dstArea.x
+				for dx < dstEndX {
+					let sx = MinI64(fx >> 16, maxSx)
+					// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+					let px = unsafe { srcPtr[sBase + sx] }
+					// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+					unsafe {
+						dstPtr[dBase + dx] = px
+					}
+					fx += stepX
+					dx += 1
+				}
+				fy += stepY
+				dy += 1
+			}
+			return
+		}
+
+		// Overflow-safe fallback for extreme dimensions.
+		let scaleXf = sw as F64 / dstW as F64
+		let scaleYf = sh as F64 / dstH as F64
+		var dy = dstArea.y
+		for dy < dstEndY {
+			let sy = ClampI64(((dy - dstY) as F64 * scaleYf) as I64, 0, sh - 1)
+			let sBase = sy * src.stride
+			let dBase = dy * self.stride
+			var dx = dstArea.x
+			for dx < dstEndX {
+				let sx = ClampI64(((dx - dstX) as F64 * scaleXf) as I64, 0, sw - 1)
+				// SAFETY: `0 <= sy < sh` and `0 <= sx < sw` inside validated `src` bounds.
+				let px = unsafe { srcPtr[sBase + sx] }
+				// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+				unsafe {
+					dstPtr[dBase + dx] = px
+				}
+				dx += 1
+			}
+			dy += 1
+		}
+	}
+
+	/// Scales `src` onto `[dstX, dstX + dstW) x [dstY, dstY + dstH)` using bilinear filtering.
+	@NoGC
+	pub fun BlitScaledBilinear(var self, dstX: I64, dstY: I64, dstW: I64, dstH: I64, src: SurfaceRgba) {
+		if self.clip.IsEmpty() || dstW <= 0 || dstH <= 0 || src.width <= 0 || src.height <= 0 {
+			return
+		}
+		let dstArea = self.clip.Intersect(ClipRect.New(dstX, dstY, dstW, dstH))
+		if dstArea.IsEmpty() {
+			return
+		}
+		let sw = src.width
+		let sh = src.height
+		if sw == 1 && sh == 1 {
+			let fill = src.GetPixel(0, 0)
+			self.FillRect(dstArea.x, dstArea.y, dstArea.w, dstArea.h, fill)
+			return
+		}
+		let dstPtr = self.buf.AsPtr()
+		let srcPtr = src.buf.AsPtr()
+		let dstEndX = dstArea.x + dstArea.w
+		let dstEndY = dstArea.y + dstArea.h
+
+		// 16.16 fixed-point fast path eliminating per-pixel F64 coordinate math and clamping.
+		if sw <= 32768 && sh <= 32768 && dstW <= 1048576 && dstH <= 1048576 {
+			let maxFx = (sw - 1) << 16
+			let maxFy = (sh - 1) << 16
+			let stepX = (sw << 16) / dstW
+			let stepY = (sh << 16) / dstH
+			let relX0 = dstArea.x - dstX
+			let relY0 = dstArea.y - dstY
+			let fxStart = (((relX0 * 2 + 1) * sw) << 15) / dstW - 32768
+			var fy16 = (((relY0 * 2 + 1) * sh) << 15) / dstH - 32768
+			let maxSx = sw - 1
+			let maxSy = sh - 1
+
+			var dy = dstArea.y
+			for dy < dstEndY {
+				var y0 = 0
+				var y1 = 0
+				var wy = 0
+				if fy16 >= maxFy {
+					y0 = maxSy
+					y1 = maxSy
+				} else if fy16 > 0 {
+					y0 = fy16 >> 16
+					y1 = y0 + 1
+					wy = ((fy16 & 0xffff) + 128) >> 8
+				}
+				let y0Base = y0 * src.stride
+				let y1Base = y1 * src.stride
+				let dBase = dy * self.stride
+				var fx16 = fxStart
+				var dx = dstArea.x
+				for dx < dstEndX {
+					var px = 0u32
+					if fx16 >= 0 && fx16 < maxFx {
+						let x0 = fx16 >> 16
+						let wx = ((fx16 & 0xffff) + 128) >> 8
+						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
+					} else if fx16 < 0 {
+						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, 0, 0, 0, wy)
+					} else {
+						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, maxSx, maxSx, 0, wy)
+					}
+					// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+					unsafe {
+						dstPtr[dBase + dx] = px
+					}
+					fx16 += stepX
+					dx += 1
+				}
+				fy16 += stepY
+				dy += 1
+			}
+			return
+		}
+
+		// Overflow-safe F64 fallback for extreme dimensions.
+		let maxSx = (sw - 1) as F64
+		let maxSy = (sh - 1) as F64
+		let scaleX = sw as F64 / dstW as F64
+		let scaleY = sh as F64 / dstH as F64
+		var dy = dstArea.y
+		for dy < dstEndY {
+			var fy = ((dy - dstY) as F64 + 0.5) * scaleY - 0.5
+			if fy < 0.0 {
+				fy = 0.0
+			} else if fy > maxSy {
+				fy = maxSy
+			}
+			let y0 = fy as I64
+			let y1 = MinI64(y0 + 1, sh - 1)
+			let wy = ClampI64(((fy - y0 as F64) * 256.0 + 0.5) as I64, 0, 256)
+			let y0Base = y0 * src.stride
+			let y1Base = y1 * src.stride
+			let dBase = dy * self.stride
+			var dx = dstArea.x
+			for dx < dstEndX {
+				var fx = ((dx - dstX) as F64 + 0.5) * scaleX - 0.5
+				if fx < 0.0 {
+					fx = 0.0
+				} else if fx > maxSx {
+					fx = maxSx
+				}
+				let x0 = fx as I64
+				let x1 = MinI64(x0 + 1, sw - 1)
+				let wx = ClampI64(((fx - x0 as F64) * 256.0 + 0.5) as I64, 0, 256)
+				let px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x1, wx, wy)
+				// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+				unsafe {
+					dstPtr[dBase + dx] = px
+				}
+				dx += 1
+			}
+			dy += 1
+		}
+	}
+}

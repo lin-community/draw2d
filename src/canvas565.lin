@@ -2,7 +2,9 @@
 @file:When(BuildTarget.HAS_GC)
 
 fun Fill565Pixels(var dst: List[U16], fill: U16, count: I64) {
-	if count <= 0 { return }
+	if count <= 0 {
+		return
+	}
 	let chunk = MinI64(count, 256)
 	var pattern: Array[U16, 256] = Array.Zero()
 	// SAFETY: `pattern` is a live stack array of 256 `U16` elements; `chunk <= 256`.
@@ -136,12 +138,16 @@ def Canvas565 {
 	}
 
 	pub fun SetPixel(var self, x: I64, y: I64, color: U16) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		self.pixels.Set(y * self.width + x, color)
 	}
 
 	pub fun GetPixel(self, x: I64, y: I64) -> U16 {
-		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u16 }
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return 0u16
+		}
 		self.pixels.Get(y * self.width + x) ?? 0u16
 	}
 

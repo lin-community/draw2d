@@ -27,29 +27,17 @@ pub const RGB565_MAGENTA: U16 = 0xf81fu16
 
 @NoGC
 fun MinI64(a: I64, b: I64) -> I64 {
-	if a < b {
-		a
-	} else {
-		b
-	}
+	if a < b { a } else { b }
 }
 
 @NoGC
 fun MaxI64(a: I64, b: I64) -> I64 {
-	if a > b {
-		a
-	} else {
-		b
-	}
+	if a > b { a } else { b }
 }
 
 @NoGC
 fun AbsI64(a: I64) -> I64 {
-	if a < 0 {
-		-a
-	} else {
-		a
-	}
+	if a < 0 { -a } else { a }
 }
 
 @NoGC
@@ -71,28 +59,28 @@ pub fun Rgb888To565(r: I64, g: I64, b: I64) -> U16 {
 	let rc = ClampI64(r, 0, 255)
 	let gc = ClampI64(g, 0, 255)
 	let bc = ClampI64(b, 0, 255)
-	((rc >> 3 & 0x1f) << 11 | (gc >> 2 & 0x3f) << 5 | bc >> 3 & 0x1f) as U16
+	((((rc >> 3) & 0x1f) << 11) | (((gc >> 2) & 0x3f) << 5) | ((bc >> 3) & 0x1f)) as U16
 }
 
 /// Extracts the 8-bit red channel (`0..=255`) from an `RGB565` pixel using bit replication.
 @NoGC
 pub fun Rgb565ToR(c: U16) -> U8 {
-	let r5 = c as I64 >> 11 & 0x1f
-	(r5 << 3 | r5 >> 2) as U8
+	let r5 = ((c as I64) >> 11) & 0x1f
+	((r5 << 3) | (r5 >> 2)) as U8
 }
 
 /// Extracts the 8-bit green channel (`0..=255`) from an `RGB565` pixel using bit replication.
 @NoGC
 pub fun Rgb565ToG(c: U16) -> U8 {
-	let g6 = c as I64 >> 5 & 0x3f
-	(g6 << 2 | g6 >> 4) as U8
+	let g6 = ((c as I64) >> 5) & 0x3f
+	((g6 << 2) | (g6 >> 4)) as U8
 }
 
 /// Extracts the 8-bit blue channel (`0..=255`) from an `RGB565` pixel using bit replication.
 @NoGC
 pub fun Rgb565ToB(c: U16) -> U8 {
-	let b5 = c as I64 & 0x1f
-	(b5 << 3 | b5 >> 2) as U8
+	let b5 = (c as I64) & 0x1f
+	((b5 << 3) | (b5 >> 2)) as U8
 }
 
 /// Packs 8-bit `r, g, b, a` (`0..=255`, clamped) into a 32-bit `RGBA8888` pixel (`0xRRGGBBAA`).
@@ -102,7 +90,7 @@ pub fun Rgba(r: I64, g: I64, b: I64, a: I64) -> U32 {
 	let gc = ClampI64(g, 0, 255) as U32
 	let bc = ClampI64(b, 0, 255) as U32
 	let ac = ClampI64(a, 0, 255) as U32
-	rc << 24u32 | gc << 16u32 | bc << 8u32 | ac
+	(rc << 24u32) | (gc << 16u32) | (bc << 8u32) | ac
 }
 
 /// Packs opaque 8-bit `r, g, b` (`a = 255`) into a 32-bit `RGBA8888` pixel (`0xRRGGBBFF`).
@@ -114,19 +102,19 @@ pub fun Rgb(r: I64, g: I64, b: I64) -> U32 {
 /// Extracts the 8-bit red channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
 @NoGC
 pub fun RgbaToR(c: U32) -> U8 {
-	(c >> 24u32 & 0xffu32) as U8
+	((c >> 24u32) & 0xffu32) as U8
 }
 
 /// Extracts the 8-bit green channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
 @NoGC
 pub fun RgbaToG(c: U32) -> U8 {
-	(c >> 16u32 & 0xffu32) as U8
+	((c >> 16u32) & 0xffu32) as U8
 }
 
 /// Extracts the 8-bit blue channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
 @NoGC
 pub fun RgbaToB(c: U32) -> U8 {
-	(c >> 8u32 & 0xffu32) as U8
+	((c >> 8u32) & 0xffu32) as U8
 }
 
 /// Extracts the 8-bit alpha channel from an `RGBA8888` pixel (`0xRRGGBBAA`).
@@ -147,34 +135,64 @@ pub fun RgbaTo565(c: U32) -> U16 {
 	Rgb888To565(RgbaToR(c) as I64, RgbaToG(c) as I64, RgbaToB(c) as I64)
 }
 
+/// Exact zero-division rounding `(x + 127) / 255` for all `x` in `0..=65025`.
+@NoGC
+fun Div255Fast(x: I64) -> I64 {
+	let t = x + 128
+	(t + (t >> 8)) >> 8
+}
+
+/// Zero-division SWAR straight-alpha blend of precomputed source over an opaque destination (`da == 255`).
+@NoGC
+fun AlphaBlendRgbaPreOverOpaque(dst: U32, sRBsa: I64, sgSa: I64, invSa: I64) -> U32 {
+	let dRB = ((dst >> 8u32) & 0x00ff00ffu32) as I64
+	let dG = ((dst >> 16u32) & 0xffu32) as I64
+	let rbT = sRBsa + dRB * invSa + 0x00800080
+	let rbOut = ((rbT + ((rbT >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff
+	let gOut = Div255Fast(sgSa + dG * invSa)
+	((rbOut << 8) | (gOut << 16) | 0xff) as U32
+}
+
 /// Straight-alpha Porter-Duff `src` over `dst` blend for `RGBA8888` (`0xRRGGBBAA`).
 @NoGC
 pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32 {
 	let sa = RgbaToA(src) as I64
-	if sa <= 0 { return dst }
-	if sa >= 255 { return src }
+	if sa <= 0 {
+		return dst
+	}
+	if sa >= 255 {
+		return src
+	}
 	let da = RgbaToA(dst) as I64
-	if da <= 0 { return src }
+	if da <= 0 {
+		return src
+	}
 	let sr = RgbaToR(src) as I64
 	let sg = RgbaToG(src) as I64
 	let sb = RgbaToB(src) as I64
+	let invSa = 255 - sa
+	if da >= 255 {
+		let sRBsa = ((sr << 16) | sb) * sa
+		let sgSa = sg * sa
+		return AlphaBlendRgbaPreOverOpaque(dst, sRBsa, sgSa, invSa)
+	}
 	let dr = RgbaToR(dst) as I64
 	let dg = RgbaToG(dst) as I64
 	let db = RgbaToB(dst) as I64
-	let invSa = 255 - sa
-	if da >= 255 {
-		let r = (sr * sa + dr * invSa + 127) / 255
-		let g = (sg * sa + dg * invSa + 127) / 255
-		let b = (sb * sa + db * invSa + 127) / 255
-		return Rgba(r, g, b, 255)
+	let sw = sa * 255
+	let dw = da * invSa
+	let outA255 = sw + dw
+	if outA255 <= 0 {
+		return 0u32
 	}
-	let outA255 = sa * 255 + da * invSa
-	if outA255 <= 0 { return 0u32 }
 	let half = outA255 >> 1
-	let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
-	let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
-	let b = (sb * sa * 255 + db * da * invSa + half) / outA255
-	let a = (outA255 + 127) / 255
+	// Fixed-point ceiling reciprocal with shift 40 is bit-exact for outA255 in [509, 65024]
+	// and numerator <= 255 * outA255 + outA255/2 (product < 2^48 << I64_MAX).
+	let recip = ((1 << 40) + outA255 - 1) / outA255
+	let r = ((sr * sw + dr * dw + half) * recip) >> 40
+	let g = ((sg * sw + dg * dw + half) * recip) >> 40
+	let b = ((sb * sw + db * dw + half) * recip) >> 40
+	let a = Div255Fast(outA255)
 	Rgba(r, g, b, a)
 }
 
@@ -182,27 +200,35 @@ pub fun AlphaBlendRgba(dst: U32, src: U32) -> U32 {
 @NoGC
 pub fun LerpRgb565(a: U16, b: U16, t256: I64) -> U16 {
 	let t = ClampI64(t256, 0, 256)
-	if t <= 0 { return a }
-	if t >= 256 { return b }
+	if t <= 0 {
+		return a
+	}
+	if t >= 256 {
+		return b
+	}
 	let inv = 256 - t
-	let ra = a as I64 >> 11 & 0x1f
-	let ga = a as I64 >> 5 & 0x3f
-	let ba = a as I64 & 0x1f
-	let rb = b as I64 >> 11 & 0x1f
-	let gb = b as I64 >> 5 & 0x3f
-	let bb = b as I64 & 0x1f
-	let r = ra * inv + rb * t + 128 >> 8
-	let g = ga * inv + gb * t + 128 >> 8
-	let bl = ba * inv + bb * t + 128 >> 8
-	(r << 11 | g << 5 | bl) as U16
+	let ra = ((a as I64) >> 11) & 0x1f
+	let ga = ((a as I64) >> 5) & 0x3f
+	let ba = (a as I64) & 0x1f
+	let rb = ((b as I64) >> 11) & 0x1f
+	let gb = ((b as I64) >> 5) & 0x3f
+	let bb = (b as I64) & 0x1f
+	let r = (ra * inv + rb * t + 128) >> 8
+	let g = (ga * inv + gb * t + 128) >> 8
+	let bl = (ba * inv + bb * t + 128) >> 8
+	((r << 11) | (g << 5) | bl) as U16
 }
 
 /// Blends `src` over `dst` in `RGB565` space using 8-bit `alpha` (`0..=255`).
 @NoGC
 pub fun AlphaBlend565(dst: U16, src: U16, alpha: I64) -> U16 {
 	let a = ClampI64(alpha, 0, 255)
-	if a <= 0 { return dst }
-	if a >= 255 { return src }
+	if a <= 0 {
+		return dst
+	}
+	if a >= 255 {
+		return src
+	}
 	let t256 = a + (a >> 7)
 	LerpRgb565(dst, src, t256)
 }

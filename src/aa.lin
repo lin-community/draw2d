@@ -7,13 +7,20 @@ def SurfaceRgba {
 	/// Degenerate zero-length segments render as a filled circle of radius `thickness * 0.5`.
 	@NoGC
 	pub fun DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, thickness: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
-		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) || !math.IsFinite(y1) || !math.IsFinite(thickness) {
+		if self.clip.IsEmpty() {
 			return
 		}
-		if thickness <= 0.0 { return }
+		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) ||
+				!math.IsFinite(y1) || !math.IsFinite(thickness) {
+			return
+		}
+		if thickness <= 0.0 {
+			return
+		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let halfThick = thickness * 0.5
 		let vx = x1 - x0
@@ -31,7 +38,9 @@ def SurfaceRgba {
 		let maxX = ClampCoordHi(MaxF64(x0, x1) + pad, self.clip.x - 1, clipX1)
 		let minY = ClampCoordLo(MinF64(y0, y1) - pad, self.clip.y, clipY1 + 1)
 		let maxY = ClampCoordHi(MaxF64(y0, y1) + pad, self.clip.y - 1, clipY1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let invLenSq = 1.0 / lenSq
 		let outer = halfThick + 0.5
@@ -43,40 +52,46 @@ def SurfaceRgba {
 		let b = RgbaToB(color) as I64
 		let baseAF = baseA as F64
 		let ptr = self.buf.AsPtr()
+		let isHoriz = AbsF64(vy) <= 1e-12
+		let isVert = AbsF64(vx) <= 1e-12
+		let coordEps = 1e-6 + (AbsF64(x0) + AbsF64(x1)) * 1e-12
 
 		var py = minY
 		for py <= maxY {
 			let pcy = py as F64 + 0.5 - y0
-			let rowBase = py * self.stride
-			var px = minX
-			for px <= maxX {
-				let pcx = px as F64 + 0.5 - x0
-				let t = ClampF64((pcx * vx + pcy * vy) * invLenSq, 0.0, 1.0)
-				let dx = pcx - t * vx
-				let dy = pcy - t * vy
-				let distSq = dx * dx + dy * dy
-				if distSq < outerSq {
-					let idx = rowBase + px
-					if inner > 0.0 && distSq <= innerSq {
-						if baseA >= 255 {
-							// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
-							unsafe {
-								ptr[idx] = color
+			let span = ComputeLineAaRowSpan(x0, vx, vy, pcy, outer, coordEps, isHoriz, isVert, minX, maxX)
+			if span.valid {
+				let rowBase = py * self.stride
+				var px = span.x0
+				for px <= span.x1 {
+					let pcx = px as F64 + 0.5 - x0
+					let t = ClampF64((pcx * vx + pcy * vy) * invLenSq, 0.0, 1.0)
+					let dx = pcx - t * vx
+					let dy = pcy - t * vy
+					let distSq = dx * dx + dy * dy
+					if distSq < outerSq {
+						let idx = rowBase + px
+						if inner > 0.0 && distSq <= innerSq {
+							if baseA >= 255 {
+								// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
+								unsafe {
+									ptr[idx] = color
+								}
+							} else {
+								// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
+								let dst = unsafe { ptr[idx] }
+								// SAFETY: same validated index `idx`.
+								unsafe {
+									ptr[idx] = AlphaBlendRgba(dst, color)
+								}
 							}
 						} else {
-							// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
-							let dst = unsafe { ptr[idx] }
-							// SAFETY: same validated index `idx`.
-							unsafe {
-								ptr[idx] = AlphaBlendRgba(dst, color)
-							}
+							let sdf = math.Sqrt(distSq) - halfThick
+							BlendCovUnchecked(ptr, idx, color, r, g, b, baseAF, sdf)
 						}
-					} else {
-						let sdf = math.Sqrt(distSq) - halfThick
-						BlendCovUnchecked(ptr, idx, color, r, g, b, baseAF, sdf)
 					}
+					px += 1
 				}
-				px += 1
 			}
 			py += 1
 		}
@@ -85,12 +100,16 @@ def SurfaceRgba {
 	/// Draws an anti-aliased filled circle using a circle SDF (`RGBA8888` straight-alpha).
 	@NoGC
 	pub fun FillCircleAA(var self, cx: F64, cy: F64, r: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
+		if self.clip.IsEmpty() {
+			return
+		}
 		if !math.IsFinite(cx) || !math.IsFinite(cy) || !math.IsFinite(r) || r <= 0.0 {
 			return
 		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let outerR = r + 0.5
 		let innerR = MaxF64(0.0, r - 0.5)
@@ -102,7 +121,9 @@ def SurfaceRgba {
 		let maxY = ClampCoordHi(cy + outerR + 0.5, self.clip.y - 1, clipY1)
 		let minX = ClampCoordLo(cx - outerR - 0.5, self.clip.x, clipX1 + 1)
 		let maxX = ClampCoordHi(cx + outerR + 0.5, self.clip.x - 1, clipX1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let cr = RgbaToR(color) as I64
 		let cg = RgbaToG(color) as I64
@@ -161,13 +182,19 @@ def SurfaceRgba {
 	/// Draws an anti-aliased circle outline using a ring SDF (`abs(dist - r) - thickness * 0.5`).
 	@NoGC
 	pub fun StrokeCircleAA(var self, cx: F64, cy: F64, r: F64, thickness: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
+		if self.clip.IsEmpty() {
+			return
+		}
 		if !math.IsFinite(cx) || !math.IsFinite(cy) || !math.IsFinite(r) || !math.IsFinite(thickness) {
 			return
 		}
-		if r <= 0.0 || thickness <= 0.0 { return }
+		if r <= 0.0 || thickness <= 0.0 {
+			return
+		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let halfThick = thickness * 0.5
 		let outerR = r + halfThick + 0.5
@@ -180,7 +207,9 @@ def SurfaceRgba {
 		let maxY = ClampCoordHi(cy + outerR + 0.5, self.clip.y - 1, clipY1)
 		let minX = ClampCoordLo(cx - outerR - 0.5, self.clip.x, clipX1 + 1)
 		let maxX = ClampCoordHi(cx + outerR + 0.5, self.clip.x - 1, clipX1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let cr = RgbaToR(color) as I64
 		let cg = RgbaToG(color) as I64
@@ -234,13 +263,19 @@ def SurfaceRgba {
 	/// Uses fast direct span fills for the flat interior and evaluates `core.math.Sqrt` only at corners.
 	@NoGC
 	pub fun FillRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
+		if self.clip.IsEmpty() {
+			return
+		}
 		if !math.IsFinite(x) || !math.IsFinite(y) || !math.IsFinite(w) || !math.IsFinite(h) || !math.IsFinite(r) {
 			return
 		}
-		if w <= 0.0 || h <= 0.0 || r < 0.0 { return }
+		if w <= 0.0 || h <= 0.0 || r < 0.0 {
+			return
+		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let halfW = w * 0.5
 		let halfH = h * 0.5
@@ -255,7 +290,9 @@ def SurfaceRgba {
 		let maxX = ClampCoordHi(x + w + 1.0, self.clip.x - 1, clipX1)
 		let minY = ClampCoordLo(y - 1.0, self.clip.y, clipY1 + 1)
 		let maxY = ClampCoordHi(y + h + 1.0, self.clip.y - 1, clipY1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let cr = RgbaToR(color) as I64
 		let cg = RgbaToG(color) as I64
@@ -301,7 +338,24 @@ def SurfaceRgba {
 					let leftEnd = MinI64(innerLeft, maxX + 1)
 					for px < leftEnd {
 						let qx = AbsF64(px as F64 + 0.5 - cx) - bx
-						FillCornerPx(ptr, rowBase, px, qx, qy2, edgeSdf, rad, innerR, innerR2, outerR2, color, cr, cg, cb, baseA, baseAF)
+						FillCornerPx(
+							ptr,
+							rowBase,
+							px,
+							qx,
+							qy2,
+							edgeSdf,
+							rad,
+							innerR,
+							innerR2,
+							outerR2,
+							color,
+							cr,
+							cg,
+							cb,
+							baseA,
+							baseAF
+						)
 						px += 1
 					}
 					if innerLeft < innerRightExcl {
@@ -311,7 +365,11 @@ def SurfaceRgba {
 							let cov = ClampF64(0.5 - edgeSdf, 0.0, 1.0)
 							let effAlpha = (baseAF * cov + 0.5) as I64
 							if effAlpha > 0 {
-								let spanCol = if effAlpha >= 255 { color } else { Rgba(cr, cg, cb, effAlpha) }
+								let spanCol = if effAlpha >= 255 {
+									color
+								} else {
+									Rgba(cr, cg, cb, effAlpha)
+								}
 								WriteSolidSpanUnchecked(ptr, rowBase, innerLeft, innerRightExcl, spanCol, effAlpha)
 							}
 						}
@@ -319,7 +377,24 @@ def SurfaceRgba {
 					px = MaxI64(minX, innerRightExcl)
 					for px <= maxX {
 						let qx = AbsF64(px as F64 + 0.5 - cx) - bx
-						FillCornerPx(ptr, rowBase, px, qx, qy2, edgeSdf, rad, innerR, innerR2, outerR2, color, cr, cg, cb, baseA, baseAF)
+						FillCornerPx(
+							ptr,
+							rowBase,
+							px,
+							qx,
+							qy2,
+							edgeSdf,
+							rad,
+							innerR,
+							innerR2,
+							outerR2,
+							color,
+							cr,
+							cg,
+							cb,
+							baseA,
+							baseAF
+						)
 						px += 1
 					}
 				}
@@ -331,13 +406,20 @@ def SurfaceRgba {
 	/// Draws an anti-aliased rounded rectangle outline using a ring rounded-box SDF.
 	@NoGC
 	pub fun StrokeRoundedRectAA(var self, x: F64, y: F64, w: F64, h: F64, r: F64, thickness: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
-		if !math.IsFinite(x) || !math.IsFinite(y) || !math.IsFinite(w) || !math.IsFinite(h) || !math.IsFinite(r) || !math.IsFinite(thickness) {
+		if self.clip.IsEmpty() {
 			return
 		}
-		if w <= 0.0 || h <= 0.0 || r < 0.0 || thickness <= 0.0 { return }
+		if !math.IsFinite(x) || !math.IsFinite(y) || !math.IsFinite(w) || !math.IsFinite(h) ||
+				!math.IsFinite(r) || !math.IsFinite(thickness) {
+			return
+		}
+		if w <= 0.0 || h <= 0.0 || r < 0.0 || thickness <= 0.0 {
+			return
+		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let halfThick = thickness * 0.5
 		let pad = halfThick + 1.0
@@ -354,7 +436,9 @@ def SurfaceRgba {
 		let maxX = ClampCoordHi(x + w + pad, self.clip.x - 1, clipX1)
 		let minY = ClampCoordLo(y - pad, self.clip.y, clipY1 + 1)
 		let maxY = ClampCoordHi(y + h + pad, self.clip.y - 1, clipY1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let cr = RgbaToR(color) as I64
 		let cg = RgbaToG(color) as I64
@@ -387,7 +471,9 @@ def SurfaceRgba {
 			for px <= maxX {
 				if inHoleY && px == holeLeft {
 					px = holeRight
-					if px > maxX { break }
+					if px > maxX {
+						break
+					}
 				}
 				let qx = AbsF64(px as F64 + 0.5 - cx) - bx
 				if qx > 0.0 && qy > 0.0 {
@@ -413,15 +499,22 @@ def SurfaceRgba {
 	/// Draws an anti-aliased filled triangle using normalized half-space signed edge distances.
 	@NoGC
 	pub fun FillTriangleAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, x2: F64, y2: F64, color: U32) {
-		if self.clip.IsEmpty() { return }
-		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) || !math.IsFinite(y1) || !math.IsFinite(x2) || !math.IsFinite(y2) {
+		if self.clip.IsEmpty() {
+			return
+		}
+		if !math.IsFinite(x0) || !math.IsFinite(y0) || !math.IsFinite(x1) ||
+				!math.IsFinite(y1) || !math.IsFinite(x2) || !math.IsFinite(y2) {
 			return
 		}
 		let baseA = RgbaToA(color) as I64
-		if baseA <= 0 { return }
+		if baseA <= 0 {
+			return
+		}
 
 		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-		if AbsF64(area) <= 1e-12 { return }
+		if AbsF64(area) <= 1e-12 {
+			return
+		}
 		let ax = x0
 		let ay = y0
 		let bx = if area > 0.0 { x1 } else { x2 }
@@ -438,7 +531,9 @@ def SurfaceRgba {
 		let l01 = math.Sqrt(e01x * e01x + e01y * e01y)
 		let l12 = math.Sqrt(e12x * e12x + e12y * e12y)
 		let l20 = math.Sqrt(e20x * e20x + e20y * e20y)
-		if l01 <= 1e-12 || l12 <= 1e-12 || l20 <= 1e-12 { return }
+		if l01 <= 1e-12 || l12 <= 1e-12 || l20 <= 1e-12 {
+			return
+		}
 
 		// Inward unit normals for CCW winding (area > 0 in Y-down coordinates): n = (-ey, ex) / len.
 		let n01x = -e01y / l01
@@ -454,7 +549,9 @@ def SurfaceRgba {
 		let maxX = ClampCoordHi(MaxF64(ax, MaxF64(bx, cx)) + 1.0, self.clip.x - 1, clipX1)
 		let minY = ClampCoordLo(MinF64(ay, MinF64(by, cy)) - 1.0, self.clip.y, clipY1 + 1)
 		let maxY = ClampCoordHi(MaxF64(ay, MaxF64(by, cy)) + 1.0, self.clip.y - 1, clipY1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 
 		let cr = RgbaToR(color) as I64
 		let cg = RgbaToG(color) as I64

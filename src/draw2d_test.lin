@@ -24,18 +24,24 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 
 	let cRgba = Rgba(200, 100, 50, 128)
 	let blended = AlphaBlendRgba(Rgb(10, 20, 30), cRgba)
-	if RgbaToA(blended) != 255u8 { return false }
+	if RgbaToA(blended) != 255u8 {
+		return false
+	}
 
 	let clipA = ClipRect.New(0, 0, 32, 32)
 	let clipB = ClipRect.New(4, 4, 24, 24)
 	let inter = clipA.Intersect(clipB)
-	if !inter.Contains(10, 10) || inter.Contains(2, 2) { return false }
+	if !inter.Contains(10, 10) || inter.Contains(2, 2) {
+		return false
+	}
 
 	// 1. RGB565 Surface on stack Array[U16, 1024] (32x32)
 	var fb565: Array[U16, 1024] = Array.Zero()
 	var slice565 = unsafe { MutSlice[U16].FromRaw(fb565.AsPtr(), fb565.Len()) }
 	let sub565 = slice565.Sub(0, 16)
-	if sub565.Len() != 16 { return false }
+	if sub565.Len() != 16 {
+		return false
+	}
 	var s565 = Surface565.New(slice565, 32, 32)
 	s565.Clear(RGB565_BLACK)
 	s565.SetClip(inter)
@@ -54,7 +60,9 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	s565.ResetClip()
 	s565.DrawChar(0, 0, b'L', RGB565_WHITE, 1)
 	s565.DrawText(6, 0, "in\n2D", RGB565_WHITE, 1)
-	if s565.GetPixel(0, 0) != RGB565_WHITE { return false }
+	if s565.GetPixel(0, 0) != RGB565_WHITE {
+		return false
+	}
 
 	// 2. RGBA8888 Surface on stack Array[U32, 256] (16x16)
 	var fbRgba: Array[U32, 256] = Array.Zero()
@@ -64,7 +72,9 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	sRgba.BlendRect(2, 2, 8, 8, Rgba(255, 0, 0, 128))
 	sRgba.BlendPixel(4, 4, Rgba(0, 255, 0, 128))
 	sRgba.DrawText(1, 1, "Hi", COLOR_WHITE, 1)
-	if RgbaToR(sRgba.GetPixel(2, 2)) == 0u8 { return false }
+	if RgbaToR(sRgba.GetPixel(2, 2)) == 0u8 {
+		return false
+	}
 
 	// 3. Mono1 SSD1306 Page Surface on stack Array[U8, 256] (64x32 -> 4 pages * 64 = 256 bytes)
 	var fbMono: Array[U8, 256] = Array.Zero()
@@ -74,8 +84,12 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	sMono.DrawRoundedRect(0, 0, 64, 32, 4, true)
 	sMono.DrawText(4, 4, "OLED\nOK!", true, 1)
 	sMono.InvertRect(4, 4, 24, 8)
-	if MonoBufferLen(128, 64, .Ssd1306Page) != 1024 { return false }
-	if TextWidth("AB", 2) != 22 || TextHeight("A\nB", 1) != 15 { return false }
+	if MonoBufferLen(128, 64, .Ssd1306Page) != 1024 {
+		return false
+	}
+	if TextWidth("AB", 2) != 22 || TextHeight("A\nB", 1) != 15 {
+		return false
+	}
 	Font5x7Pixel(b'A', 2, 0)
 }
 
@@ -119,9 +133,9 @@ fun TestColorConversionsAndAlphaBlending(t: ^testing.Test) {
 	t.Equal(LerpRgb565(RGB565_RED, RGB565_BLUE, 999), RGB565_BLUE)
 	t.Equal(LerpRgb565(RGB565_WHITE, RGB565_WHITE, 128), RGB565_WHITE)
 	let mid = LerpRgb565(0x0000u16, 0xffffu16, 128)
-	t.Equal(mid as I64 >> 11 & 0x1f, 16)
-	t.Equal(mid as I64 >> 5 & 0x3f, 32)
-	t.Equal(mid as I64 & 0x1f, 16)
+	t.Equal(((mid as I64) >> 11) & 0x1f, 16)
+	t.Equal(((mid as I64) >> 5) & 0x3f, 32)
+	t.Equal((mid as I64) & 0x1f, 16)
 
 	// RGBA8888 packing & Porter-Duff source-over alpha blending
 	let px = Rgba(0x12, 0x34, 0x56, 0x78)
@@ -247,7 +261,11 @@ fun TestLineRectCircleRoundedRectAndTriangleInvariants(t: ^testing.Test) {
 	let sl = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var s = SurfaceRgba.New(sl, 20, 20)
 
-	let endpoints: List[struct(I64, I64, I64, I64)] = [.(2, 2, 15, 6), .(2, 2, 6, 15), .(15, 2, 2, 6), .(15, 2, 11, 15), .(15, 15, 2, 11), .(15, 15, 11, 2), .(2, 15, 15, 11), .(2, 15, 6, 2), .(3, 9, 17, 9), .(9, 3, 9, 17), .(7, 7, 7, 7)]
+	let endpoints: List[struct(I64, I64, I64, I64)] = [
+		.(2, 2, 15, 6), .(2, 2, 6, 15), .(15, 2, 2, 6), .(15, 2, 11, 15), .(15, 15, 2, 11),
+		.(15, 15, 11, 2), .(2, 15, 15, 11), .(2, 15, 6, 2), .(3, 9, 17, 9), .(9, 3, 9, 17),
+		.(7, 7, 7, 7)
+	]
 	for ep in endpoints {
 		s.Clear(0u32)
 		s.DrawLine(ep.0, ep.1, ep.2, ep.3, COLOR_WHITE)
@@ -360,8 +378,12 @@ fun TestSurfaceMonoSsd1306AndRowMajorLayouts(t: ^testing.Test) {
 	t.Equal(MonoBufferLen(16, 16, .Ssd1306Page), 32)
 	t.Equal(MonoBufferLen(16, 16, .RowMajor), 32)
 
-	var sPage = unsafe { SurfaceMono.FromRaw(pageStore.AsPtr(), pageStore.Len(), 16, 16, .Ssd1306Page) }
-	var sRow = unsafe { SurfaceMono.FromRaw(rowStore.AsPtr(), rowStore.Len(), 16, 16, .RowMajor) }
+	var sPage = unsafe {
+		SurfaceMono.FromRaw(pageStore.AsPtr(), pageStore.Len(), 16, 16, .Ssd1306Page)
+	}
+	var sRow = unsafe {
+		SurfaceMono.FromRaw(rowStore.AsPtr(), rowStore.Len(), 16, 16, .RowMajor)
+	}
 
 	// Check exact hardware bit positions first
 	sPage.SetPixel(3, 0, true)
@@ -403,7 +425,9 @@ fun TestSurfaceMonoSsd1306AndRowMajorLayouts(t: ^testing.Test) {
 fun TestBlitOverlapKeyedAndAlpha(t: ^testing.Test) {
 	// 4x4 sprite blitted at negative offset (-1, -1) and overlapping self-scroll
 	var spriteBuf: Array[U16, 16] = Array.Zero()
-	var sprite = unsafe { Surface565.FromRaw(spriteBuf.AsPtr(), spriteBuf.Len(), 4, 4) }
+	var sprite = unsafe {
+		Surface565.FromRaw(spriteBuf.AsPtr(), spriteBuf.Len(), 4, 4)
+	}
 	sprite.Clear(RGB565_MAGENTA)
 	sprite.FillRect(1, 1, 2, 2, RGB565_GREEN)
 
@@ -438,8 +462,12 @@ fun TestBlitOverlapKeyedAndAlpha(t: ^testing.Test) {
 	// Alpha-blended RGBA8888 blit
 	var rgbaDstBuf: Array[U32, 16] = Array.Zero()
 	var rgbaSrcBuf: Array[U32, 4] = Array.Zero()
-	var rgbaDst = unsafe { SurfaceRgba.FromRaw(rgbaDstBuf.AsPtr(), rgbaDstBuf.Len(), 4, 4) }
-	var rgbaSrc = unsafe { SurfaceRgba.FromRaw(rgbaSrcBuf.AsPtr(), rgbaSrcBuf.Len(), 2, 2) }
+	var rgbaDst = unsafe {
+		SurfaceRgba.FromRaw(rgbaDstBuf.AsPtr(), rgbaDstBuf.Len(), 4, 4)
+	}
+	var rgbaSrc = unsafe {
+		SurfaceRgba.FromRaw(rgbaSrcBuf.AsPtr(), rgbaSrcBuf.Len(), 2, 2)
+	}
 	rgbaDst.Clear(Rgba(0, 0, 255, 255))
 	rgbaSrc.Clear(Rgba(255, 0, 0, 128))
 	rgbaDst.BlitAlpha(1, 1, rgbaSrc)
@@ -458,7 +486,7 @@ fun TestBuiltin5x7AsciiFontAndScaling(t: ^testing.Test) {
 		t.NotEqual(g, 0u64, "every non-space printable ASCII glyph must be non-empty")
 		var r = 0
 		for r < 7 {
-			let rowByte = g >> ((6 - r) * 8) as U64 & 0xffu64
+			let rowByte = (g >> (((6 - r) * 8) as U64)) & 0xffu64
 			t.Assert(rowByte <= 0x1fu64, "each glyph row must fit in 5 bits")
 			r += 1
 		}
@@ -778,7 +806,9 @@ fun TestLargePpmP6BatchExportAndBufferReuse(t: ^testing.Test) {
 
 	// Mono1 large PPM P6 append (1 page SSD1306 layout) crossing 768-byte chunk boundary.
 	var monoBuf: Array[U8, 300] = Array.Zero()
-	var mono = unsafe { SurfaceMono.FromRaw(monoBuf.AsPtr(), monoBuf.Len(), 300, 4, .Ssd1306Page) }
+	var mono = unsafe {
+		SurfaceMono.FromRaw(monoBuf.AsPtr(), monoBuf.Len(), 300, 4, .Ssd1306Page)
+	}
 	mono.SetPixel(0, 0, true)
 	mono.SetPixel(299, 3, true)
 	let monoHeader = "P6\n300 4\n255\n"

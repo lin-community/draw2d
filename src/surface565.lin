@@ -103,7 +103,9 @@ def Surface565 {
 	/// Fills the entire valid surface `(0, 0, width, height)` with `color`, ignoring active sub-clip.
 	@NoGC
 	pub fun ClearAll(var self, color: U16) {
-		if self.width <= 0 || self.height <= 0 { return }
+		if self.width <= 0 || self.height <= 0 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		if self.width == self.stride {
 			// SAFETY: tightly packed validated surface holds `width * height` `U16` elements.
@@ -125,7 +127,9 @@ def Surface565 {
 	/// Writes `color` at `(x, y)` if inside both surface bounds and the active `ClipRect`.
 	@NoGC
 	pub fun SetPixel(var self, x: I64, y: I64, color: U16) {
-		if !self.clip.Contains(x, y) { return }
+		if !self.clip.Contains(x, y) {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		// SAFETY: `self.clip` is always clamped to `(0, 0, self.width, self.height)`.
 		unsafe {
@@ -136,7 +140,9 @@ def Surface565 {
 	/// Reads the pixel at `(x, y)`, returning `0u16` if `(x, y)` is outside surface bounds.
 	@NoGC
 	pub fun GetPixel(self, x: I64, y: I64) -> U16 {
-		if x < 0 || x >= self.width || y < 0 || y >= self.height { return 0u16 }
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return 0u16
+		}
 		let ptr = self.buf.AsPtr()
 		// SAFETY: bounds checked `0 <= x < self.width` and `0 <= y < self.height`.
 		unsafe {
@@ -159,11 +165,17 @@ def Surface565 {
 	/// Draws a clipped horizontal span `[x, x + w)` at row `y`.
 	@NoGC
 	pub fun HLine(var self, x: I64, y: I64, w: I64, color: U16) {
-		if w <= 0 || self.clip.IsEmpty() { return }
-		if y < self.clip.y || y >= self.clip.y + self.clip.h { return }
+		if w <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if y < self.clip.y || y >= self.clip.y + self.clip.h {
+			return
+		}
 		let x0 = MaxI64(x, self.clip.x)
 		let x1 = MinI64(x + w, self.clip.x + self.clip.w)
-		if x0 >= x1 { return }
+		if x0 >= x1 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		let base = y * self.stride
 		// SAFETY: `y` and `[x0, x1)` are clamped to `self.clip` which lies inside surface bounds.
@@ -175,11 +187,17 @@ def Surface565 {
 	/// Draws a clipped vertical span `[y, y + h)` at column `x`.
 	@NoGC
 	pub fun VLine(var self, x: I64, y: I64, h: I64, color: U16) {
-		if h <= 0 || self.clip.IsEmpty() { return }
-		if x < self.clip.x || x >= self.clip.x + self.clip.w { return }
+		if h <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		if x < self.clip.x || x >= self.clip.x + self.clip.w {
+			return
+		}
 		let y0 = MaxI64(y, self.clip.y)
 		let y1 = MinI64(y + h, self.clip.y + self.clip.h)
-		if y0 >= y1 { return }
+		if y0 >= y1 {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		var idx = y0 * self.stride + x
 		var row = y0
@@ -196,7 +214,9 @@ def Surface565 {
 	/// Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)` inclusive.
 	@NoGC
 	pub fun DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, color: U16) {
-		if TrivialRejectLine(self.clip, x0, y0, x1, y1) { return }
+		if TrivialRejectLine(self.clip, x0, y0, x1, y1) {
+			return
+		}
 		if y0 == y1 {
 			self.HLine(MinI64(x0, x1), y0, AbsI64(x1 - x0) + 1, color)
 			return
@@ -214,7 +234,9 @@ def Surface565 {
 		var err = dx + dy
 		for {
 			self.SetPixel(cx, cy, color)
-			if cx == x1 && cy == y1 { break }
+			if cx == x1 && cy == y1 {
+				break
+			}
 			let e2 = err * 2
 			if e2 >= dy {
 				err += dy
@@ -230,7 +252,9 @@ def Surface565 {
 	/// Draws a 1px rectangle outline `[x, x + w) x [y, y + h)` without double-plotting corners.
 	@NoGC
 	pub fun DrawRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		if w == 1 {
 			self.VLine(x, y, h, color)
 			return
@@ -250,9 +274,13 @@ def Surface565 {
 	/// Fills axis-aligned rectangle `[x, x + w) x [y, y + h)` clipped against `self.clip`.
 	@NoGC
 	pub fun FillRect(var self, x: I64, y: I64, w: I64, h: I64, color: U16) {
-		if w <= 0 || h <= 0 || self.clip.IsEmpty() { return }
+		if w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
 		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
-		if area.IsEmpty() { return }
+		if area.IsEmpty() {
+			return
+		}
 		let ptr = self.buf.AsPtr()
 		if area.w == self.stride {
 			// SAFETY: `area` is clamped to `self.clip` and full stride allows contiguous fill.
@@ -275,7 +303,9 @@ def Surface565 {
 	/// Draws a 1px rounded rectangle outline with corner radius `r`.
 	@NoGC
 	pub fun DrawRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.DrawRect(x, y, w, h, color)
@@ -325,7 +355,9 @@ def Surface565 {
 	/// Fills a rounded rectangle `[x, x + w) x [y, y + h)` with corner radius `r`.
 	@NoGC
 	pub fun FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, r: I64, color: U16) {
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 {
+			return
+		}
 		let rad = ClampCornerRadius(w, h, r)
 		if rad <= 0 {
 			self.FillRect(x, y, w, h, color)
@@ -366,7 +398,9 @@ def Surface565 {
 	/// Draws a midpoint circle outline centered at `(cx, cy)` with radius `r`.
 	@NoGC
 	pub fun DrawCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, color)
 			return
@@ -408,7 +442,9 @@ def Surface565 {
 	/// Fills a midpoint circle centered at `(cx, cy)` with radius `r` using non-overlapping scanlines.
 	@NoGC
 	pub fun FillCircle(var self, cx: I64, cy: I64, r: I64, color: U16) {
-		if r < 0 { return }
+		if r < 0 {
+			return
+		}
 		if r == 0 {
 			self.SetPixel(cx, cy, color)
 			return
@@ -451,12 +487,16 @@ def Surface565 {
 	/// Fills the triangle `(x0, y0)-(x1, y1)-(x2, y2)` using clipped integer half-space edge functions.
 	@NoGC
 	pub fun FillTriangle(var self, x0: I64, y0: I64, x1: I64, y1: I64, x2: I64, y2: I64, color: U16) {
-		if self.clip.IsEmpty() { return }
+		if self.clip.IsEmpty() {
+			return
+		}
 		let minX = MaxI64(MinI64(x0, MinI64(x1, x2)), self.clip.x)
 		let minY = MaxI64(MinI64(y0, MinI64(y1, y2)), self.clip.y)
 		let maxX = MinI64(MaxI64(x0, MaxI64(x1, x2)), self.clip.x + self.clip.w - 1)
 		let maxY = MinI64(MaxI64(y0, MaxI64(y1, y2)), self.clip.y + self.clip.h - 1)
-		if minX > maxX || minY > maxY { return }
+		if minX > maxX || minY > maxY {
+			return
+		}
 		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
 		if area == 0 {
 			self.DrawLine(x0, y0, x1, y1, color)
