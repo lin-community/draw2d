@@ -1,6 +1,30 @@
 // --- `@NoGC` Raw RGBA8888 Buffer Blit & Fixed-Point Scaled Blit ---
 
 @NoGC
+fun BilinearSampleRgbaOpaqueFast(
+	p00: U32,
+	p10: U32,
+	p01: U32,
+	p11: U32,
+	w00: I64,
+	w10: I64,
+	w01: I64,
+	w11: I64,
+) -> U32 {
+	// Pack R (bits 32..56) and B (bits 0..24) in one I64 to cut multiplies by 1/3 with zero overflow.
+	let rb00 = (((p00 >> 24u32) as I64) << 32) | (((p00 >> 8u32) & 0xffu32) as I64)
+	let rb10 = (((p10 >> 24u32) as I64) << 32) | (((p10 >> 8u32) & 0xffu32) as I64)
+	let rb01 = (((p01 >> 24u32) as I64) << 32) | (((p01 >> 8u32) & 0xffu32) as I64)
+	let rb11 = (((p11 >> 24u32) as I64) << 32) | (((p11 >> 8u32) & 0xffu32) as I64)
+	let rbSum = rb00 * w00 + rb10 * w10 + rb01 * w01 + rb11 * w11 + ((32768 as I64) << 32) + 32768
+	let r = ((rbSum >> 48) & 0xff) as U32
+	let b = ((rbSum >> 16) & 0xff) as U32
+	let g = (((p00 >> 16u32) & 0xffu32) as I64 * w00 + ((p10 >> 16u32) & 0xffu32) as I64 * w10 +
+		((p01 >> 16u32) & 0xffu32) as I64 * w01 + ((p11 >> 16u32) & 0xffu32) as I64 * w11 + 32768) >> 16
+	(r << 24u32) | ((g as U32) << 16u32) | (b << 8u32) | 0xffu32
+}
+
+@NoGC
 fun BilinearSampleRgbaBases(srcPtr: *U32, y0Base: I64, y1Base: I64, x0: I64, x1: I64, wx: I64, wy: I64) -> U32 {
 	// SAFETY: caller clamps `x0, x1` to `[0, src.width - 1]` and `y0Base, y1Base` to valid row starts.
 	let p00 = unsafe { srcPtr[y0Base + x0] }
@@ -18,19 +42,13 @@ fun BilinearSampleRgbaBases(srcPtr: *U32, y0Base: I64, y1Base: I64, x0: I64, x1:
 	let w01 = ix * wy
 	let w11 = wx * wy
 
+	if (p00 & p10 & p01 & p11 & 0xffu32) == 0xffu32 {
+		return BilinearSampleRgbaOpaqueFast(p00, p10, p01, p11, w00, w10, w01, w11)
+	}
 	let a00 = RgbaToA(p00) as I64
 	let a10 = RgbaToA(p10) as I64
 	let a01 = RgbaToA(p01) as I64
 	let a11 = RgbaToA(p11) as I64
-	if a00 == 255 && a10 == 255 && a01 == 255 && a11 == 255 {
-		let r = (RgbaToR(p00) as I64 * w00 + RgbaToR(p10) as I64 * w10 + RgbaToR(p01) as I64 * w01 +
-			RgbaToR(p11) as I64 * w11 + 32768) >> 16
-		let g = (RgbaToG(p00) as I64 * w00 + RgbaToG(p10) as I64 * w10 + RgbaToG(p01) as I64 * w01 +
-			RgbaToG(p11) as I64 * w11 + 32768) >> 16
-		let b = (RgbaToB(p00) as I64 * w00 + RgbaToB(p10) as I64 * w10 + RgbaToB(p01) as I64 * w01 +
-			RgbaToB(p11) as I64 * w11 + 32768) >> 16
-		return Rgba(r, g, b, 255)
-	}
 	let wa00 = w00 * a00
 	let wa10 = w10 * a10
 	let wa01 = w01 * a01
@@ -145,26 +163,67 @@ def SurfaceRgba {
 				let revX = mayAlias &&
 					RangesOverlap(rowDAddr, (copyW * 4) as USize, rowSAddr, (copyW * 4) as USize) &&
 					rowDAddr > rowSAddr
-				var c = 0
-				for c < copyW {
-					let cx = if revX { copyW - 1 - c } else { c }
-					// SAFETY: `sBase + cx` lies within validated `src` bounds.
-					let sp = unsafe { srcPtr[sBase + cx] }
-					let sa = RgbaToA(sp)
-					if sa == 255u8 {
-						// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
-						unsafe {
-							dstPtr[dBase + cx] = sp
+				if !revX {
+					var lastSp: U32 = 0u32
+					var lastSa: I64 = 0
+					var lastSRBsa: I64 = 0
+					var lastSgSa: I64 = 0
+					var lastInvSa: I64 = 255
+					var c = 0
+					for c < copyW {
+						// SAFETY: `sBase + c` lies within validated `src` bounds.
+						let sp = unsafe { srcPtr[sBase + c] }
+						if sp != lastSp {
+							lastSp = sp
+							lastSa = RgbaToA(sp) as I64
+							if lastSa > 0 && lastSa < 255 {
+								lastSRBsa = (((RgbaToR(sp) as I64) << 16) | (RgbaToB(sp) as I64)) * lastSa
+								lastSgSa = RgbaToG(sp) as I64 * lastSa
+								lastInvSa = 255 - lastSa
+							}
 						}
-					} else if sa > 0u8 {
-						// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
-						let dp = unsafe { dstPtr[dBase + cx] }
-						// SAFETY: same validated destination index.
-						unsafe {
-							dstPtr[dBase + cx] = AlphaBlendRgba(dp, sp)
+						if lastSa == 255 {
+							// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+							unsafe {
+								dstPtr[dBase + c] = sp
+							}
+						} else if lastSa > 0 {
+							// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+							let dp = unsafe { dstPtr[dBase + c] }
+							let outPx = if RgbaToA(dp) == 255u8 {
+								AlphaBlendRgbaPreOverOpaque(dp, lastSRBsa, lastSgSa, lastInvSa)
+							} else {
+								AlphaBlendRgba(dp, sp)
+							}
+							// SAFETY: same validated destination index.
+							unsafe {
+								dstPtr[dBase + c] = outPx
+							}
 						}
+						c += 1
 					}
-					c += 1
+				} else {
+					var c = 0
+					for c < copyW {
+						let cx = copyW - 1 - c
+						// SAFETY: `sBase + cx` lies within validated `src` bounds.
+						let sp = unsafe { srcPtr[sBase + cx] }
+						let sa = RgbaToA(sp)
+						if sa == 255u8 {
+							// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
+							unsafe {
+								dstPtr[dBase + cx] = sp
+							}
+						} else if sa > 0u8 {
+							// SAFETY: `dBase + cx` lies within validated `dstArea` bounds.
+							let dp = unsafe { dstPtr[dBase + cx] }
+							// SAFETY: same validated destination index.
+							unsafe {
+								dstPtr[dBase + cx] = AlphaBlendRgba(dp, sp)
+							}
+						}
+						c += 1
+					}
 				}
 				r += 1
 			}
@@ -355,25 +414,86 @@ def SurfaceRgba {
 					y1 = y0 + 1
 					wy = ((fy16 & 0xffff) + 128) >> 8
 				}
+				let iy = 256 - wy
 				let y0Base = y0 * src.stride
 				let y1Base = y1 * src.stride
 				let dBase = dy * self.stride
 				var fx16 = fxStart
 				var dx = dstArea.x
-				for dx < dstEndX {
-					var px = 0u32
-					if fx16 >= 0 && fx16 < maxFx {
-						let x0 = fx16 >> 16
-						let wx = ((fx16 & 0xffff) + 128) >> 8
-						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
-					} else if fx16 < 0 {
-						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, 0, 0, 0, wy)
+				// Left border (fx16 < 0)
+				for dx < dstEndX && fx16 < 0 {
+					// SAFETY: `(dx, dy)` lies inside `dstArea`, `x=0` is valid inside `src`.
+					unsafe {
+						dstPtr[dBase + dx] = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, 0, 0, 0, wy)
+					}
+					fx16 += stepX
+					dx += 1
+				}
+				// Interior (0 <= fx16 < maxFx): hoist row pointers and reuse 2x2 neighborhood when x0 repeats.
+				var lastX0: I64 = -1
+				var p00 = 0u32
+				var p10 = 0u32
+				var p01 = 0u32
+				var p11 = 0u32
+				var allOpaque = false
+				var rb00: I64 = 0
+				var rb10: I64 = 0
+				var rb01: I64 = 0
+				var rb11: I64 = 0
+				var g00: I64 = 0
+				var g10: I64 = 0
+				var g01: I64 = 0
+				var g11: I64 = 0
+				for dx < dstEndX && fx16 < maxFx {
+					let x0 = fx16 >> 16
+					let wx = ((fx16 & 0xffff) + 128) >> 8
+					if x0 != lastX0 {
+						lastX0 = x0
+						// SAFETY: `0 <= x0 < sw - 1`, so `x0` and `x0 + 1` are inside `src` bounds.
+						unsafe {
+							p00 = srcPtr[y0Base + x0]
+							p10 = srcPtr[y0Base + x0 + 1]
+							p01 = srcPtr[y1Base + x0]
+							p11 = srcPtr[y1Base + x0 + 1]
+						}
+						allOpaque = (p00 & p10 & p01 & p11 & 0xffu32) == 0xffu32
+						if allOpaque {
+							rb00 = (((p00 >> 24u32) as I64) << 32) | (((p00 >> 8u32) & 0xffu32) as I64)
+							rb10 = (((p10 >> 24u32) as I64) << 32) | (((p10 >> 8u32) & 0xffu32) as I64)
+							rb01 = (((p01 >> 24u32) as I64) << 32) | (((p01 >> 8u32) & 0xffu32) as I64)
+							rb11 = (((p11 >> 24u32) as I64) << 32) | (((p11 >> 8u32) & 0xffu32) as I64)
+							g00 = ((p00 >> 16u32) & 0xffu32) as I64
+							g10 = ((p10 >> 16u32) & 0xffu32) as I64
+							g01 = ((p01 >> 16u32) & 0xffu32) as I64
+							g11 = ((p11 >> 16u32) & 0xffu32) as I64
+						}
+					}
+					let px = if allOpaque {
+						let ix = 256 - wx
+						let w00 = ix * iy
+						let w10 = wx * iy
+						let w01 = ix * wy
+						let w11 = wx * wy
+						let rbSum = rb00 * w00 + rb10 * w10 + rb01 * w01 + rb11 * w11 + ((32768 as I64) << 32) + 32768
+						let r = ((rbSum >> 48) & 0xff) as U32
+						let b = ((rbSum >> 16) & 0xff) as U32
+						let g = (g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11 + 32768) >> 16
+						(r << 24u32) | ((g as U32) << 16u32) | (b << 8u32) | 0xffu32
 					} else {
-						px = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, maxSx, maxSx, 0, wy)
+						BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
 					}
 					// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
 					unsafe {
 						dstPtr[dBase + dx] = px
+					}
+					fx16 += stepX
+					dx += 1
+				}
+				// Right border (fx16 >= maxFx)
+				for dx < dstEndX {
+					// SAFETY: `(dx, dy)` lies inside `dstArea`, `x=maxSx` is valid inside `src`.
+					unsafe {
+						dstPtr[dBase + dx] = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, maxSx, maxSx, 0, wy)
 					}
 					fx16 += stepX
 					dx += 1
