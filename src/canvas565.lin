@@ -6,7 +6,7 @@ fun Fill565Pixels(var dst: List[U16], fill: U16, count: I64) {
 		return
 	}
 	let chunk = MinI64(count, 256)
-	var pattern: Array[U16, 256] = Array.Zero()
+	let pattern: Array[U16, 256] = Array.Zero()
 	// SAFETY: `pattern` is a live stack array of 256 `U16` elements; `chunk <= 256`.
 	let pp = unsafe { pattern.AsPtr() }
 	// SAFETY: `0 < chunk <= 256` within `pattern`.

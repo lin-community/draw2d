@@ -26,7 +26,7 @@ fun AppendDecimalBytes(p: *U8, posIn: I64, valueIn: I64) -> I64 {
 		}
 		return pos + 1
 	}
-	var digits: Array[U8, 24] = Array.Zero()
+	let digits: Array[U8, 24] = Array.Zero()
 	// SAFETY: `digits` is a live stack array of length 24; `AsPtr()` stays valid for this function.
 	let dp = unsafe { digits.AsPtr() }
 	var n = 0
@@ -53,7 +53,7 @@ fun AppendDecimalBytes(p: *U8, posIn: I64, valueIn: I64) -> I64 {
 
 /// Appends the `P6\n<w> <h>\n255\n` header and reserves exact capacity for all RGB pixel bytes.
 fun AppendPpmP6Header(var out: List[U8], w: I64, h: I64) {
-	var scratch: Array[U8, 64] = Array.Zero()
+	let scratch: Array[U8, 64] = Array.Zero()
 	// SAFETY: `scratch` is a live stack array of length 64; max PPM header is 50 bytes.
 	let sp = unsafe { scratch.AsPtr() }
 	// SAFETY: indices 0..3 are within `scratch[0..64]`.
@@ -88,7 +88,7 @@ fun AppendPpmP6Header(var out: List[U8], w: I64, h: I64) {
 pub fun SurfaceRgbaToPpmP3(surf: SurfaceRgba) -> String {
 	let w = surf.Width()
 	let h = surf.Height()
-	var sb = StringBuilder.New()
+	let sb = StringBuilder.New()
 	sb.Append("P3\n")
 	sb.AppendI64(w)
 	sb.Append(" ")
@@ -126,7 +126,7 @@ pub fun SurfaceRgbaToPpmP6(surf: SurfaceRgba) -> List[U8] {
 pub fun Surface565ToPpmP3(surf: Surface565) -> String {
 	let w = surf.Width()
 	let h = surf.Height()
-	var sb = StringBuilder.New()
+	let sb = StringBuilder.New()
 	sb.Append("P3\n")
 	sb.AppendI64(w)
 	sb.Append(" ")
@@ -164,7 +164,7 @@ pub fun Surface565ToPpmP6(surf: Surface565) -> List[U8] {
 pub fun SurfaceMonoToPpmP3(surf: SurfaceMono) -> String {
 	let w = surf.Width()
 	let h = surf.Height()
-	var sb = StringBuilder.New()
+	let sb = StringBuilder.New()
 	sb.Append("P3\n")
 	sb.AppendI64(w)
 	sb.Append(" ")
@@ -207,7 +207,7 @@ pub fun AppendSurfaceRgbaPpmP6(var out: List[U8], surf: SurfaceRgba) {
 	}
 	let stride = surf.Stride()
 	let ptr = surf.Buffer().AsPtr()
-	var chunk: Array[U8, 768] = Array.Zero()
+	let chunk: Array[U8, 768] = Array.Zero()
 	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
 	let cp = unsafe { chunk.AsPtr() }
 	var chunkLen = 0
@@ -248,7 +248,7 @@ pub fun AppendSurface565PpmP6(var out: List[U8], surf: Surface565) {
 	}
 	let stride = surf.Stride()
 	let ptr = surf.Buffer().AsPtr()
-	var chunk: Array[U8, 768] = Array.Zero()
+	let chunk: Array[U8, 768] = Array.Zero()
 	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
 	let cp = unsafe { chunk.AsPtr() }
 	var chunkLen = 0
@@ -288,7 +288,7 @@ pub fun AppendSurfaceMonoPpmP6(var out: List[U8], surf: SurfaceMono) {
 		return
 	}
 	let ptr = surf.Buffer().AsPtr()
-	var chunk: Array[U8, 768] = Array.Zero()
+	let chunk: Array[U8, 768] = Array.Zero()
 	// SAFETY: `chunk` is a live stack array of 768 bytes; flushed whenever `chunkLen + 3 > 768`.
 	let cp = unsafe { chunk.AsPtr() }
 	var chunkLen = 0

@@ -99,7 +99,7 @@ def PathBuilder {
 				self.points[(i - 1) * 2 + 1],
 				self.points[i * 2],
 				self.points[i * 2 + 1],
-				color
+				color,
 			)
 			i += 1
 		}
@@ -118,7 +118,7 @@ def PathBuilder {
 				self.points[(i - 1) * 2 + 1],
 				self.points[i * 2],
 				self.points[i * 2 + 1],
-				color
+				color,
 			)
 			i += 1
 		}

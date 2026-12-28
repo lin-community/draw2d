@@ -354,7 +354,7 @@ def SurfaceRgba {
 							cg,
 							cb,
 							baseA,
-							baseAF
+							baseAF,
 						)
 						px += 1
 					}
@@ -393,7 +393,7 @@ def SurfaceRgba {
 							cg,
 							cb,
 							baseA,
-							baseAF
+							baseAF,
 						)
 						px += 1
 					}

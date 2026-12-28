@@ -36,8 +36,8 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	}
 
 	// 1. RGB565 Surface on stack Array[U16, 1024] (32x32)
-	var fb565: Array[U16, 1024] = Array.Zero()
-	var slice565 = unsafe { MutSlice[U16].FromRaw(fb565.AsPtr(), fb565.Len()) }
+	let fb565: Array[U16, 1024] = Array.Zero()
+	let slice565 = unsafe { MutSlice[U16].FromRaw(fb565.AsPtr(), fb565.Len()) }
 	let sub565 = slice565.Sub(0, 16)
 	if sub565.Len() != 16 {
 		return false
@@ -65,7 +65,7 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	}
 
 	// 2. RGBA8888 Surface on stack Array[U32, 256] (16x16)
-	var fbRgba: Array[U32, 256] = Array.Zero()
+	let fbRgba: Array[U32, 256] = Array.Zero()
 	let sliceRgba = unsafe { MutSlice[U32].FromRaw(fbRgba.AsPtr(), fbRgba.Len()) }
 	var sRgba = SurfaceRgba.New(sliceRgba, 16, 16)
 	sRgba.Clear(COLOR_BLACK)
@@ -77,7 +77,7 @@ fun ExerciseBareMetalNoGcPipeline() -> Bool {
 	}
 
 	// 3. Mono1 SSD1306 Page Surface on stack Array[U8, 256] (64x32 -> 4 pages * 64 = 256 bytes)
-	var fbMono: Array[U8, 256] = Array.Zero()
+	let fbMono: Array[U8, 256] = Array.Zero()
 	let sliceMono = unsafe { MutSlice[U8].FromRaw(fbMono.AsPtr(), fbMono.Len()) }
 	var sMono = SurfaceMono.New(sliceMono, 64, 32)
 	sMono.Clear(false)
@@ -245,7 +245,7 @@ fun TestClippingAndOutOfBoundsSafety(t: ^testing.Test) {
 	}
 
 	// Under-sized buffer safety: claiming 100x100 on a 10-element slice must clamp height to 0 and never write
-	var tiny: Array[U32, 10] = Array.Zero()
+	let tiny: Array[U32, 10] = Array.Zero()
 	let tinySlice = unsafe { MutSlice[U32].FromRaw(tiny.AsPtr(), tiny.Len()) }
 	var safeSurf = SurfaceRgba.New(tinySlice, 100, 100)
 	t.Equal(safeSurf.Width(), 0)
@@ -257,14 +257,14 @@ fun TestClippingAndOutOfBoundsSafety(t: ^testing.Test) {
 @Test
 fun TestLineRectCircleRoundedRectAndTriangleInvariants(t: ^testing.Test) {
 	// 1. Bresenham line across all 8 octants: exact pixel count == max(|dx|, |dy|) + 1 & endpoints hit
-	var buf: Array[U32, 400] = Array.Zero()
+	let buf: Array[U32, 400] = Array.Zero()
 	let sl = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var s = SurfaceRgba.New(sl, 20, 20)
 
 	let endpoints: List[struct(I64, I64, I64, I64)] = [
 		.(2, 2, 15, 6), .(2, 2, 6, 15), .(15, 2, 2, 6), .(15, 2, 11, 15), .(15, 15, 2, 11),
 		.(15, 15, 11, 2), .(2, 15, 15, 11), .(2, 15, 6, 2), .(3, 9, 17, 9), .(9, 3, 9, 17),
-		.(7, 7, 7, 7)
+		.(7, 7, 7, 7),
 	]
 	for ep in endpoints {
 		s.Clear(0u32)
@@ -288,8 +288,8 @@ fun TestLineRectCircleRoundedRectAndTriangleInvariants(t: ^testing.Test) {
 	}
 
 	// 2. Circle 8-way symmetry and DrawCircle subset-of-FillCircle boundary invariant
-	var cBuf1: Array[U16, 441] = Array.Zero()
-	var cBuf2: Array[U16, 441] = Array.Zero()
+	let cBuf1: Array[U16, 441] = Array.Zero()
+	let cBuf2: Array[U16, 441] = Array.Zero()
 	var outline = unsafe { Surface565.FromRaw(cBuf1.AsPtr(), cBuf1.Len(), 21, 21) }
 	var filled = unsafe { Surface565.FromRaw(cBuf2.AsPtr(), cBuf2.Len(), 21, 21) }
 	outline.DrawCircle(10, 10, 6, RGB565_WHITE)
@@ -371,9 +371,9 @@ fun TestLineRectCircleRoundedRectAndTriangleInvariants(t: ^testing.Test) {
 @Test
 fun TestSurfaceMonoSsd1306AndRowMajorLayouts(t: ^testing.Test) {
 	// 16x16 in SSD1306 vertical page layout (2 pages * 16 cols = 32 bytes)
-	var pageStore: Array[U8, 32] = Array.Zero()
+	let pageStore: Array[U8, 32] = Array.Zero()
 	// 16x16 in RowMajor packed MSB-first layout (16 rows * 2 bytes = 32 bytes)
-	var rowStore: Array[U8, 32] = Array.Zero()
+	let rowStore: Array[U8, 32] = Array.Zero()
 
 	t.Equal(MonoBufferLen(16, 16, .Ssd1306Page), 32)
 	t.Equal(MonoBufferLen(16, 16, .RowMajor), 32)
@@ -424,14 +424,14 @@ fun TestSurfaceMonoSsd1306AndRowMajorLayouts(t: ^testing.Test) {
 @Test
 fun TestBlitOverlapKeyedAndAlpha(t: ^testing.Test) {
 	// 4x4 sprite blitted at negative offset (-1, -1) and overlapping self-scroll
-	var spriteBuf: Array[U16, 16] = Array.Zero()
+	let spriteBuf: Array[U16, 16] = Array.Zero()
 	var sprite = unsafe {
 		Surface565.FromRaw(spriteBuf.AsPtr(), spriteBuf.Len(), 4, 4)
 	}
 	sprite.Clear(RGB565_MAGENTA)
 	sprite.FillRect(1, 1, 2, 2, RGB565_GREEN)
 
-	var dstBuf: Array[U16, 64] = Array.Zero()
+	let dstBuf: Array[U16, 64] = Array.Zero()
 	var dst = unsafe { Surface565.FromRaw(dstBuf.AsPtr(), dstBuf.Len(), 8, 8) }
 	dst.Clear(RGB565_BLUE)
 
@@ -460,8 +460,8 @@ fun TestBlitOverlapKeyedAndAlpha(t: ^testing.Test) {
 	t.Equal(dst.GetPixel(5, 3), 0x3333u16)
 
 	// Alpha-blended RGBA8888 blit
-	var rgbaDstBuf: Array[U32, 16] = Array.Zero()
-	var rgbaSrcBuf: Array[U32, 4] = Array.Zero()
+	let rgbaDstBuf: Array[U32, 16] = Array.Zero()
+	let rgbaSrcBuf: Array[U32, 4] = Array.Zero()
 	var rgbaDst = unsafe {
 		SurfaceRgba.FromRaw(rgbaDstBuf.AsPtr(), rgbaDstBuf.Len(), 4, 4)
 	}
@@ -805,7 +805,7 @@ fun TestLargePpmP6BatchExportAndBufferReuse(t: ^testing.Test) {
 	t.Equal(out565.Len(), oneShot565.Len())
 
 	// Mono1 large PPM P6 append (1 page SSD1306 layout) crossing 768-byte chunk boundary.
-	var monoBuf: Array[U8, 300] = Array.Zero()
+	let monoBuf: Array[U8, 300] = Array.Zero()
 	var mono = unsafe {
 		SurfaceMono.FromRaw(monoBuf.AsPtr(), monoBuf.Len(), 300, 4, .Ssd1306Page)
 	}
@@ -855,7 +855,7 @@ fun TestLargePathBuilderSnapshotAndReuse(t: ^testing.Test) {
 @Bench
 fun BenchPathStrokeRgba(b: ^testing.Bench) {
 	let st = box BenchDrawState{ canvas: CanvasRgba.New(128, 128); path: PathBuilder.New(); out: [] }
-	b.Iter(() => {
+	b.Iter { =>
 		st.canvas.Clear(COLOR_BLACK)
 		st.path.Clear()
 		var i = 0
@@ -865,7 +865,7 @@ fun BenchPathStrokeRgba(b: ^testing.Bench) {
 		}
 		st.path.StrokeRgba(var st.canvas, COLOR_WHITE)
 		b.Keep(st.canvas.GetPixel(64, 64))
-	})
+	}
 }
 
 @Bench
@@ -874,9 +874,9 @@ fun BenchPpmP6ExportReuse(b: ^testing.Bench) {
 	st.canvas.Clear(COLOR_BLACK)
 	st.canvas.FillRect(8, 8, 32, 32, COLOR_RED)
 	b.SetBytes(64 * 64 * 3)
-	b.Iter(() => {
+	b.Iter { =>
 		st.out.Clear()
 		st.canvas.AppendPpmP6(var st.out)
 		b.Keep(st.out.Len())
-	})
+	}
 }

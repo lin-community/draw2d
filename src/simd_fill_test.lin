@@ -215,7 +215,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 					unsafe { MutSlice[U32].FromRaw(buf32.AsPtr(), buf32.Len()) },
 					surfW,
 					surfH,
-					surfStride
+					surfStride,
 				)
 				s.SetClip(ClipRect.New(cx, 1, w, 3))
 				s.FillRect(0, 0, surfW, surfH, fg32)
@@ -261,7 +261,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 					unsafe { MutSlice[U16].FromRaw(buf16.AsPtr(), buf16.Len()) },
 					surfW,
 					surfH,
-					surfStride
+					surfStride,
 				)
 				s.SetClip(ClipRect.New(cx, 1, w, 3))
 				s.FillRect(0, 0, surfW, surfH, fg16)
@@ -306,7 +306,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 	// Self-blit overlap tests (right, left, down, up) on SurfaceRgba
 	let ow = 32
 	let oh = 16
-	var orig: List[U32] = List[U32].WithCapacity(ow * oh)
+	let orig: List[U32] = List[U32].WithCapacity(ow * oh)
 	var yy = 0
 	for yy < oh {
 		var xx = 0
@@ -323,7 +323,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 	for si < 4 {
 		let dx = shifts[si]
 		let dy = shiftYs[si]
-		var work: List[U32] = List[U32].WithCapacity(ow * oh)
+		let work: List[U32] = List[U32].WithCapacity(ow * oh)
 		work.AppendAll(orig)
 		fixed (work) {
 			var s = unsafe { SurfaceRgba.FromRaw(work.AsPtr(), work.Len(), ow, oh) }
@@ -350,7 +350,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 	}
 
 	// Self-blit overlap tests on Surface565
-	var orig16: List[U16] = List[U16].WithCapacity(ow * oh)
+	let orig16: List[U16] = List[U16].WithCapacity(ow * oh)
 	yy = 0
 	for yy < oh {
 		var xx = 0
@@ -364,7 +364,7 @@ fun TestSimdSurfaceRgbaAnd565PixelEquivalence(t: ^testing.Test) {
 	for si < 4 {
 		let dx = shifts[si]
 		let dy = shiftYs[si]
-		var work16: List[U16] = List[U16].WithCapacity(ow * oh)
+		let work16: List[U16] = List[U16].WithCapacity(ow * oh)
 		work16.AppendAll(orig16)
 		fixed (work16) {
 			var s = unsafe { Surface565.FromRaw(work16.AsPtr(), work16.Len(), ow, oh) }
@@ -402,14 +402,14 @@ fun BenchFillRectRgba512(b: ^testing.Bench) {
 	FillRgbaPixels(var buf, COLOR_BLACK, 512 * 512)
 	let st = box FillBlitBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
 	b.SetBytes(512 * 512 * 4)
-	b.Iter(() => {
+	b.Iter { =>
 		let fb = st.dst
 		fixed (fb) {
 			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), 512, 512) }
 			s.FillRect(0, 0, 512, 512, 0x336699ffu32)
 			b.Keep(s.GetPixel(256, 256))
 		}
-	})
+	}
 }
 
 @Bench
@@ -418,14 +418,14 @@ fun BenchClearRgba800x480(b: ^testing.Bench) {
 	FillRgbaPixels(var buf, COLOR_BLACK, 800 * 480)
 	let st = box FillBlitBenchState{ dst: buf; src: List[U32].WithCapacity(0) }
 	b.SetBytes(800 * 480 * 4)
-	b.Iter(() => {
+	b.Iter { =>
 		let fb = st.dst
 		fixed (fb) {
 			var s = unsafe { SurfaceRgba.FromRaw(fb.AsPtr(), fb.Len(), 800, 480) }
 			s.Clear(0x224466ffu32)
 			b.Keep(s.GetPixel(400, 240))
 		}
-	})
+	}
 }
 
 @Bench
@@ -436,7 +436,7 @@ fun BenchBlitOpaque256(b: ^testing.Bench) {
 	FillRgbaPixels(var src, 0x88aa22ffu32, 256 * 256)
 	let st = box FillBlitBenchState{ dst: dst; src: src }
 	b.SetBytes(256 * 256 * 4)
-	b.Iter(() => {
+	b.Iter { =>
 		let d = st.dst
 		let s = st.src
 		fixed (d, s) {
@@ -445,5 +445,5 @@ fun BenchBlitOpaque256(b: ^testing.Bench) {
 			dstSurf.Blit(0, 0, srcSurf)
 			b.Keep(dstSurf.GetPixel(128, 128))
 		}
-	})
+	}
 }

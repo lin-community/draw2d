@@ -63,7 +63,7 @@ def SurfaceRgba {
 		srcW: I64,
 		srcH: I64,
 		srcStride: I64,
-		blendAlpha: Bool
+		blendAlpha: Bool,
 	) {
 		if self.clip.IsEmpty() || srcW <= 0 || srcH <= 0 || srcStride < srcW || src.IsEmpty() {
 			return

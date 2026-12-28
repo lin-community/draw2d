@@ -5,7 +5,7 @@ import std.testing
 
 @NoGC
 fun ExerciseAaAndBlitNoGc() -> Bool {
-	var dstBuf: Array[U32, 4096] = Array.Zero()
+	let dstBuf: Array[U32, 4096] = Array.Zero()
 	let dstSlice = unsafe { MutSlice[U32].FromRaw(dstBuf.AsPtr(), dstBuf.Len()) }
 	var dst = SurfaceRgba.New(dstSlice, 64, 64)
 	dst.Clear(COLOR_WHITE)
@@ -17,14 +17,14 @@ fun ExerciseAaAndBlitNoGc() -> Bool {
 	dst.DrawLineAA(10.0, 50.0, 26.0, 42.0, 2.0, COLOR_BLACK)
 	dst.FillTriangleAA(14.0, 14.0, 8.0, 24.0, 20.0, 24.0, COLOR_BLUE)
 
-	var maskArr: Array[U8, 16] = [
+	let maskArr: Array[U8, 16] = [
 		0u8, 64u8, 128u8, 255u8, 64u8, 128u8, 192u8, 255u8, 128u8, 192u8, 255u8, 128u8, 255u8,
-		128u8, 64u8, 0u8
+		128u8, 64u8, 0u8,
 	]
 	dst.BlitAlphaMask(4, 4, maskArr.AsSlice(), 4, 4, COLOR_BLACK)
 	dst.BlitAlphaMaskStride(10, 4, maskArr.AsSlice(), 3, 3, 4, COLOR_RED)
 
-	var srcBuf: Array[U32, 16] = Array.Zero()
+	let srcBuf: Array[U32, 16] = Array.Zero()
 	let srcSlice = unsafe { MutSlice[U32].FromRaw(srcBuf.AsPtr(), srcBuf.Len()) }
 	var src = SurfaceRgba.New(srcSlice, 4, 4)
 	src.Clear(COLOR_GREEN)
@@ -36,7 +36,7 @@ fun ExerciseAaAndBlitNoGc() -> Bool {
 
 @Test
 fun TestAaNonFiniteAndNonPositiveGuards(t: ^testing.Test) {
-	var buf: Array[U32, 4096] = Array.Zero()
+	let buf: Array[U32, 4096] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 64, 64)
 	surf.Clear(COLOR_WHITE)
@@ -93,7 +93,7 @@ fun TestAaNonFiniteAndNonPositiveGuards(t: ^testing.Test) {
 
 @Test
 fun TestAaHugeRadiusClampedToClip(t: ^testing.Test) {
-	var buf: Array[U32, 4096] = Array.Zero()
+	let buf: Array[U32, 4096] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 64, 64)
 	surf.Clear(COLOR_WHITE)
@@ -114,7 +114,7 @@ fun TestAaHugeRadiusClampedToClip(t: ^testing.Test) {
 
 @Test
 fun TestAaCircleAndRoundedRectTransitionPixels(t: ^testing.Test) {
-	var buf: Array[U32, 16384] = Array.Zero()
+	let buf: Array[U32, 16384] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 128, 128)
 	surf.Clear(COLOR_WHITE)
@@ -165,7 +165,7 @@ fun TestAaCircleAndRoundedRectTransitionPixels(t: ^testing.Test) {
 
 @Test
 fun TestStrokeCircleAaDiagonalContinuity(t: ^testing.Test) {
-	var buf: Array[U32, 16384] = Array.Zero()
+	let buf: Array[U32, 16384] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 128, 128)
 	surf.Clear(COLOR_WHITE)
@@ -195,7 +195,7 @@ fun TestStrokeCircleAaDiagonalContinuity(t: ^testing.Test) {
 		}
 		t.Assert(
 			covered,
-			"StrokeCircleAA ring must be continuous at all 8 octant directions including 45-degree diagonals"
+			"StrokeCircleAA ring must be continuous at all 8 octant directions including 45-degree diagonals",
 		)
 		step += 1
 	}
@@ -203,7 +203,7 @@ fun TestStrokeCircleAaDiagonalContinuity(t: ^testing.Test) {
 
 @Test
 fun TestDrawLineAaZeroLengthDegeneratesToDot(t: ^testing.Test) {
-	var buf: Array[U32, 4096] = Array.Zero()
+	let buf: Array[U32, 4096] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 64, 64)
 	surf.Clear(COLOR_WHITE)
@@ -216,7 +216,7 @@ fun TestDrawLineAaZeroLengthDegeneratesToDot(t: ^testing.Test) {
 
 @Test
 fun TestBlitAlphaMaskDefensiveGuards(t: ^testing.Test) {
-	var buf: Array[U32, 256] = Array.Zero()
+	let buf: Array[U32, 256] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 16, 16)
 	surf.Clear(COLOR_WHITE)
@@ -224,7 +224,7 @@ fun TestBlitAlphaMaskDefensiveGuards(t: ^testing.Test) {
 	let empty: Array[U8, 0] = []
 	surf.BlitAlphaMask(2, 2, empty.AsSlice(), 4, 4, COLOR_BLACK)
 
-	var shortMask: Array[U8, 5] = [255u8, 255u8, 255u8, 255u8, 255u8]
+	let shortMask: Array[U8, 5] = [255u8, 255u8, 255u8, 255u8, 255u8]
 	surf.BlitAlphaMask(2, 2, shortMask.AsSlice(), 4, 4, COLOR_BLACK)
 	surf.BlitAlphaMaskStride(2, 2, shortMask.AsSlice(), 2, 2, 6, COLOR_BLACK)
 	surf.BlitAlphaMaskStride(2, 2, shortMask.AsSlice(), 3, 1, 2, COLOR_BLACK)
@@ -243,9 +243,9 @@ fun TestBlitAlphaMaskDefensiveGuards(t: ^testing.Test) {
 	}
 
 	// Partial out-of-bounds clipping must blit only the visible intersection safely.
-	var validMask: Array[U8, 16] = [
+	let validMask: Array[U8, 16] = [
 		255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
-		255u8, 255u8, 255u8
+		255u8, 255u8, 255u8,
 	]
 	surf.BlitAlphaMask(-2, -2, validMask.AsSlice(), 4, 4, COLOR_RED)
 	t.Equal(surf.GetPixel(0, 0), COLOR_RED)
@@ -255,14 +255,14 @@ fun TestBlitAlphaMaskDefensiveGuards(t: ^testing.Test) {
 
 @Test
 fun TestBlitAlphaMaskExactCoverageArithmetic(t: ^testing.Test) {
-	var buf: Array[U32, 64] = Array.Zero()
+	let buf: Array[U32, 64] = Array.Zero()
 	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
 	var surf = SurfaceRgba.New(slice, 8, 8)
 	let dstBg = Rgba(20, 40, 60, 255)
 	surf.Clear(dstBg)
 
 	// Row stride 4, active width 3, height 1: cov = 0, 128, 255.
-	var mask: Array[U8, 4] = [0u8, 128u8, 255u8, 99u8]
+	let mask: Array[U8, 4] = [0u8, 128u8, 255u8, 99u8]
 	let col = Rgba(200, 100, 50, 200)
 	surf.BlitAlphaMaskStride(1, 1, mask.AsSlice(), 3, 1, 4, col)
 
@@ -284,11 +284,11 @@ fun TestBlitAlphaMaskExactCoverageArithmetic(t: ^testing.Test) {
 
 @Test
 fun TestBlitScaledNearestAndBilinear(t: ^testing.Test) {
-	var srcBuf: Array[U32, 4] = [COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW]
+	let srcBuf: Array[U32, 4] = [COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW]
 	let srcSlice = unsafe { MutSlice[U32].FromRaw(srcBuf.AsPtr(), srcBuf.Len()) }
 	let src = SurfaceRgba.New(srcSlice, 2, 2)
 
-	var dstBuf: Array[U32, 256] = Array.Zero()
+	let dstBuf: Array[U32, 256] = Array.Zero()
 	let dstSlice = unsafe { MutSlice[U32].FromRaw(dstBuf.AsPtr(), dstBuf.Len()) }
 	var dst = SurfaceRgba.New(dstSlice, 16, 16)
 	dst.Clear(COLOR_BLACK)
@@ -337,10 +337,10 @@ fun TestNoGcAaAndBlitAndCanvasDelegation(t: ^testing.Test) {
 	canvas.StrokeCircleAA(44.0, 36.0, 8.0, 2.0, COLOR_BLACK)
 	canvas.DrawLineAA(10.0, 50.0, 28.0, 42.0, 2.0, COLOR_BLACK)
 	canvas.FillTriangleAA(12.0, 14.0, 8.0, 22.0, 16.0, 22.0, COLOR_BLUE)
-	var mask: Array[U8, 4] = [255u8, 128u8, 64u8, 0u8]
+	let mask: Array[U8, 4] = [255u8, 128u8, 64u8, 0u8]
 	canvas.BlitAlphaMask(20, 10, mask.AsSlice(), 2, 2, COLOR_BLACK)
 	canvas.BlitAlphaMaskStride(24, 10, mask.AsSlice(), 2, 2, 2, COLOR_GREEN)
-	var srcBuf: Array[U32, 4] = [COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW]
+	let srcBuf: Array[U32, 4] = [COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW]
 	let srcSlice = unsafe { MutSlice[U32].FromRaw(srcBuf.AsPtr(), srcBuf.Len()) }
 	let src = SurfaceRgba.New(srcSlice, 2, 2)
 	canvas.BlitScaledNearest(20, 20, 4, 4, src)
@@ -373,7 +373,7 @@ fun BenchPocketUiFrame480x800(b: ^testing.Bench) {
 		lcdSurf.FillCircle(96, 72, 14, Rgba(48, 98, 48, 255))
 	}
 
-	b.Iter(() => {
+	b.Iter { =>
 		let fb = st.frame
 		let scr = st.lcd
 		fixed (fb, scr) {
@@ -416,5 +416,5 @@ fun BenchPocketUiFrame480x800(b: ^testing.Bench) {
 
 			b.Keep(s.GetPixel(240, 220))
 		}
-	})
+	}
 }

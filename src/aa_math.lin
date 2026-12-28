@@ -134,7 +134,7 @@ fun FillCornerPx(
 	cg: I64,
 	cb: I64,
 	baseA: I64,
-	baseAF: F64
+	baseAF: F64,
 ) {
 	if qx > 0.0 {
 		let d2 = qx * qx + qy2
@@ -167,7 +167,7 @@ fun ComputeLineAaRowSpan(
 	isHoriz: Bool,
 	isVert: Bool,
 	minX: I64,
-	maxX: I64
+	maxX: I64,
 ) -> LineRowSpan {
 	if isHoriz {
 		if AbsF64(pcy) >= outer + coordEps {

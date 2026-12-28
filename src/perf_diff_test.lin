@@ -238,7 +238,7 @@ fun TestDrawLineAATightRangeDifferential200(t: ^testing.Test) {
 		let fixedLines: Array[F64, 32] = [
 			5.0, 10.5, 90.0, 10.5, 40.25, -5.0, 40.25, 80.0, -10.0, -10.0, 110.0, 90.0, 10.0, 60.0,
 			85.0, 12.0, 20.0, 2.0, 22.0, 70.0, 2.0, 35.0, 94.0, 37.5, 48.5, 36.5, 48.5, 36.5,
-			-100.0, 30.0, 200.0, 35.0
+			-100.0, 30.0, 200.0, 35.0,
 		]
 		var fi = 0
 		for fi < 8 {
@@ -253,7 +253,7 @@ fun TestDrawLineAATightRangeDifferential200(t: ^testing.Test) {
 				fixedLines[base + 2],
 				fixedLines[base + 3],
 				th,
-				col
+				col,
 			)
 			RefDrawLineAA(
 				var sRef,
@@ -262,7 +262,7 @@ fun TestDrawLineAATightRangeDifferential200(t: ^testing.Test) {
 				fixedLines[base + 2],
 				fixedLines[base + 3],
 				th,
-				col
+				col,
 			)
 			fi += 1
 		}
@@ -281,7 +281,7 @@ fun TestDrawLineAATightRangeDifferential200(t: ^testing.Test) {
 					rng.NextRange(0, w / 2),
 					rng.NextRange(0, h / 2),
 					rng.NextRange(8, w),
-					rng.NextRange(8, h)
+					rng.NextRange(8, h),
 				)
 				sFast.SetClip(clip)
 				sRef.SetClip(clip)
@@ -320,7 +320,7 @@ fun TestSimd3TierUnalignedTailsAndOffsets(t: ^testing.Test) {
 		var li = 0
 		for li < lengths.Len() {
 			let n = lengths[li]
-			var actual: Array[U8, 512] = Array.Zero()
+			let actual: Array[U8, 512] = Array.Zero()
 			var expected: Array[U8, 512] = Array.Zero()
 			var j = 0
 			for j < n {
@@ -336,7 +336,7 @@ fun TestSimd3TierUnalignedTailsAndOffsets(t: ^testing.Test) {
 			}
 
 			// Also test FillRgbaSpanSimd with tail lengths > 32
-			var fAct: Array[U8, 512] = Array.Zero()
+			let fAct: Array[U8, 512] = Array.Zero()
 			var fExp: Array[U8, 512] = Array.Zero()
 			var p = 0
 			for p < n {
@@ -360,7 +360,7 @@ fun TestSimd3TierUnalignedTailsAndOffsets(t: ^testing.Test) {
 	}
 
 	// Verify 129-byte copy and FillPat32Ptr directly
-	var bigAct: Array[U8, 256] = Array.Zero()
+	let bigAct: Array[U8, 256] = Array.Zero()
 	var bigExp: Array[U8, 256] = Array.Zero()
 	var pat32: Array[U8, 32] = Array.Zero()
 	var pi = 0
@@ -383,7 +383,7 @@ fun TestSimd3TierUnalignedTailsAndOffsets(t: ^testing.Test) {
 	}
 
 	// CopyBytesPtrSimd 129 bytes unaligned
-	var cAct: Array[U8, 256] = Array.Zero()
+	let cAct: Array[U8, 256] = Array.Zero()
 	var cExp: Array[U8, 256] = Array.Zero()
 	bi = 0
 	for bi < 129 {
@@ -407,7 +407,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 	let sw = 6
 	let sh = 4
 	let sStride = 9
-	var srcBuf: List[U32] = List[U32].WithCapacity(sStride * sh)
+	let srcBuf: List[U32] = List[U32].WithCapacity(sStride * sh)
 	var sy = 0
 	for sy < sh {
 		var sx = 0
@@ -468,7 +468,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 	}
 
 	// Adversarial invalid arguments must not panic or modify buffer
-	var snap = canvas.Pixels()
+	let snap = canvas.Pixels()
 	let emptySlice: Array[U32, 0] = []
 	canvas.BlitRgbaBuffer(0, 0, emptySlice.AsSlice(), 4, 4, 4, false)
 	canvas.BlitRgbaBuffer(0, 0, srcBuf.AsSlice(), 0, 4, 4, false)
@@ -487,7 +487,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 	// Self-overlap blit on SurfaceRgba for both opaque and alpha-blended (4 shift directions)
 	let ow = 24
 	let oh = 16
-	var orig: List[U32] = List[U32].WithCapacity(ow * oh)
+	let orig: List[U32] = List[U32].WithCapacity(ow * oh)
 	y = 0
 	for y < oh {
 		var x = 0
@@ -503,7 +503,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 	for si < 4 {
 		let dx = dxs[si]
 		let dy = dys[si]
-		var workOp: List[U32] = List[U32].WithCapacity(ow * oh)
+		let workOp: List[U32] = List[U32].WithCapacity(ow * oh)
 		workOp.AppendAll(orig)
 		fixed (workOp) {
 			var s = unsafe { SurfaceRgba.FromRaw(workOp.AsPtr(), workOp.Len(), ow, oh) }
@@ -526,7 +526,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 			y += 1
 		}
 
-		var workAl: List[U32] = List[U32].WithCapacity(ow * oh)
+		let workAl: List[U32] = List[U32].WithCapacity(ow * oh)
 		workAl.AppendAll(orig)
 		fixed (workAl) {
 			var s = unsafe { SurfaceRgba.FromRaw(workAl.AsPtr(), workAl.Len(), ow, oh) }
@@ -556,7 +556,7 @@ fun TestBlitRgbaBufferAndAdversarialGuards(t: ^testing.Test) {
 fun TestScaledBlitFixedPointAndExtremeGuards(t: ^testing.Test) {
 	let sw = 5
 	let sh = 3
-	var srcBuf: List[U32] = List[U32].WithCapacity(sw * sh)
+	let srcBuf: List[U32] = List[U32].WithCapacity(sw * sh)
 	var sy = 0
 	for sy < sh {
 		var sx = 0
