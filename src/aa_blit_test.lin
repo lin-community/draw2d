@@ -349,6 +349,56 @@ fun TestNoGcAaAndBlitAndCanvasDelegation(t: ^testing.Test) {
 	t.Equal(canvas.GetPixel(23, 23), COLOR_YELLOW)
 }
 
+@Test
+fun TestAaExtremeFiniteOverflowAndNarrowClipEdgeCases(t: ^testing.Test) {
+	let buf: Array[U32, 4096] = Array.Zero()
+	let slice = unsafe { MutSlice[U32].FromRaw(buf.AsPtr(), buf.Len()) }
+	var surf = SurfaceRgba.New(slice, 64, 64)
+	surf.Clear(COLOR_WHITE)
+
+	// Extreme finite coordinates whose squares overflow F64 must not produce NaN or panic.
+	let huge = 1e200
+	let maxish = 1e308
+	surf.DrawLineAA(-huge, -huge, huge, huge, 2.0, COLOR_BLACK)
+	surf.DrawLineAA(-maxish, 0.0, maxish, 0.0, 2.0, COLOR_BLACK)
+	surf.DrawLineAA(0.0, 0.0, 10.0, 10.0, huge, COLOR_BLACK)
+	surf.FillCircleAA(32.0, 32.0, huge, COLOR_RED)
+	surf.StrokeCircleAA(32.0, 32.0, huge, 2.0, COLOR_RED)
+	surf.FillRoundedRectAA(maxish, 0.0, maxish, 20.0, 4.0, COLOR_BLUE)
+	surf.FillRoundedRectAA(0.0, 0.0, 20.0, 20.0, huge, COLOR_BLUE)
+	surf.StrokeRoundedRectAA(0.0, 0.0, 20.0, 20.0, 4.0, huge, COLOR_BLUE)
+	surf.FillTriangleAA(-huge, -huge, huge, -huge, 0.0, huge, COLOR_GREEN)
+
+	// Narrow 1px-wide and 1px-tall clip rects must strictly confine all AA draws & translucent blends.
+	surf.Clear(COLOR_WHITE)
+	surf.SetClip(ClipRect.New(20, 10, 1, 20))
+	surf.DrawLineAA(0.0, 20.0, 63.0, 20.0, 0.5, Rgba(10, 20, 30, 180))
+	surf.FillCircleAA(20.5, 20.5, 10.0, Rgba(200, 50, 50, 128))
+	surf.FillRoundedRectAA(10.0, 10.0, 30.0, 20.0, 4.0, Rgba(40, 180, 90, 96))
+	surf.StrokeRoundedRectAA(10.0, 10.0, 30.0, 20.0, 4.0, 2.0, Rgba(0, 0, 0, 200))
+	surf.FillTriangleAA(5.0, 5.0, 50.0, 15.0, 20.0, 50.0, Rgba(80, 80, 220, 140))
+
+	var y = 0
+	for y < 64 {
+		var x = 0
+		for x < 64 {
+			if x != 20 || y < 10 || y >= 30 {
+				t.Equal(surf.GetPixel(x, y), COLOR_WHITE)
+			}
+			x += 1
+		}
+		y += 1
+	}
+
+	// Boundary alpha blending checks (transparent, near-zero, mid, near-opaque, opaque)
+	t.Equal(AlphaBlendRgba(Rgba(10, 20, 30, 0), Rgba(100, 150, 200, 0)), Rgba(10, 20, 30, 0))
+	t.Equal(AlphaBlendRgba(Rgba(10, 20, 30, 0), Rgba(100, 150, 200, 1)), Rgba(100, 150, 200, 1))
+	t.Equal(AlphaBlendRgba(Rgba(10, 20, 30, 255), Rgba(100, 150, 200, 0)), Rgba(10, 20, 30, 255))
+	t.Equal(AlphaBlendRgba(Rgba(10, 20, 30, 255), Rgba(100, 150, 200, 255)), Rgba(100, 150, 200, 255))
+	let mid = AlphaBlendRgba(Rgba(0, 0, 0, 1), Rgba(255, 255, 255, 1))
+	t.Assert(RgbaToA(mid) >= 1 && RgbaToA(mid) <= 2)
+}
+
 struct PocketBenchState {
 	frame: List[U32]
 	lcd: List[U32]

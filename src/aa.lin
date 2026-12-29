@@ -25,7 +25,13 @@ def SurfaceRgba {
 		let halfThick = thickness * 0.5
 		let vx = x1 - x0
 		let vy = y1 - y0
+		if !math.IsFinite(vx) || !math.IsFinite(vy) {
+			return
+		}
 		let lenSq = vx * vx + vy * vy
+		if !math.IsFinite(lenSq) {
+			return
+		}
 		if lenSq <= 1e-12 {
 			self.FillCircleAA(x0, y0, halfThick, color)
 			return
@@ -45,6 +51,9 @@ def SurfaceRgba {
 		let invLenSq = 1.0 / lenSq
 		let outer = halfThick + 0.5
 		let outerSq = outer * outer
+		if !math.IsFinite(outerSq) {
+			return
+		}
 		let inner = MaxF64(0.0, halfThick - 0.5)
 		let innerSq = inner * inner
 		let r = RgbaToR(color) as I64
@@ -62,10 +71,11 @@ def SurfaceRgba {
 			let span = ComputeLineAaRowSpan(x0, vx, vy, pcy, outer, coordEps, isHoriz, isVert, minX, maxX)
 			if span.valid {
 				let rowBase = py * self.stride
+				let pcyVy = pcy * vy
 				var px = span.x0
 				for px <= span.x1 {
 					let pcx = px as F64 + 0.5 - x0
-					let t = ClampF64((pcx * vx + pcy * vy) * invLenSq, 0.0, 1.0)
+					let t = ClampF64((pcx * vx + pcyVy) * invLenSq, 0.0, 1.0)
 					let dx = pcx - t * vx
 					let dy = pcy - t * vy
 					let distSq = dx * dx + dy * dy
@@ -114,6 +124,9 @@ def SurfaceRgba {
 		let outerR = r + 0.5
 		let innerR = MaxF64(0.0, r - 0.5)
 		let outerR2 = outerR * outerR
+		if !math.IsFinite(outerR2) {
+			return
+		}
 		let innerR2 = innerR * innerR
 		let clipX1 = self.clip.x + self.clip.w - 1
 		let clipY1 = self.clip.y + self.clip.h - 1
@@ -200,6 +213,9 @@ def SurfaceRgba {
 		let outerR = r + halfThick + 0.5
 		let innerR = MaxF64(0.0, r - halfThick - 0.5)
 		let outerR2 = outerR * outerR
+		if !math.IsFinite(outerR2) {
+			return
+		}
 		let innerR2 = innerR * innerR
 		let clipX1 = self.clip.x + self.clip.w - 1
 		let clipY1 = self.clip.y + self.clip.h - 1
@@ -281,9 +297,16 @@ def SurfaceRgba {
 		let halfH = h * 0.5
 		let cx = x + halfW
 		let cy = y + halfH
+		if !math.IsFinite(halfW) || !math.IsFinite(halfH) || !math.IsFinite(cx) || !math.IsFinite(cy) {
+			return
+		}
 		let rad = ClampF64(r, 0.0, MinF64(halfW, halfH))
 		let bx = halfW - rad
 		let by = halfH - rad
+		let outerCheck = (rad + 0.5) * (rad + 0.5)
+		if !math.IsFinite(outerCheck) {
+			return
+		}
 		let clipX1 = self.clip.x + self.clip.w - 1
 		let clipY1 = self.clip.y + self.clip.h - 1
 		let minX = ClampCoordLo(x - 1.0, self.clip.x, clipX1 + 1)
@@ -427,9 +450,16 @@ def SurfaceRgba {
 		let halfH = h * 0.5
 		let cx = x + halfW
 		let cy = y + halfH
+		if !math.IsFinite(halfW) || !math.IsFinite(halfH) || !math.IsFinite(cx) || !math.IsFinite(cy) {
+			return
+		}
 		let rad = ClampF64(r, 0.0, MinF64(halfW, halfH))
 		let bx = halfW - rad
 		let by = halfH - rad
+		let outerCheck = (rad + 0.5) * (rad + 0.5)
+		if !math.IsFinite(outerCheck) {
+			return
+		}
 		let clipX1 = self.clip.x + self.clip.w - 1
 		let clipY1 = self.clip.y + self.clip.h - 1
 		let minX = ClampCoordLo(x - pad, self.clip.x, clipX1 + 1)
@@ -454,6 +484,9 @@ def SurfaceRgba {
 		let outerCornerR = rad + halfThick + 0.5
 		let innerCornerR2 = innerCornerR * innerCornerR
 		let outerCornerR2 = outerCornerR * outerCornerR
+		if !math.IsFinite(cx) || !math.IsFinite(cy) || !math.IsFinite(outerCornerR2) {
+			return
+		}
 		let solidInnerR = MaxF64(0.0, rad - halfThick + 0.5)
 		let solidOuterR = MaxF64(0.0, rad + halfThick - 0.5)
 		let solidInnerR2 = solidInnerR * solidInnerR
@@ -512,7 +545,7 @@ def SurfaceRgba {
 		}
 
 		let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-		if AbsF64(area) <= 1e-12 {
+		if !math.IsFinite(area) || AbsF64(area) <= 1e-12 {
 			return
 		}
 		let ax = x0
@@ -531,7 +564,8 @@ def SurfaceRgba {
 		let l01 = math.Sqrt(e01x * e01x + e01y * e01y)
 		let l12 = math.Sqrt(e12x * e12x + e12y * e12y)
 		let l20 = math.Sqrt(e20x * e20x + e20y * e20y)
-		if l01 <= 1e-12 || l12 <= 1e-12 || l20 <= 1e-12 {
+		if !math.IsFinite(l01) || !math.IsFinite(l12) || !math.IsFinite(l20) || l01 <= 1e-12 ||
+				l12 <= 1e-12 || l20 <= 1e-12 {
 			return
 		}
 
