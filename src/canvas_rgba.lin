@@ -544,6 +544,37 @@ def CanvasRgba {
 		}
 	}
 
+	/// Applies an in-place separable box blur of `radius` pixels across the entire clipped canvas.
+	pub fun BoxBlur(var self, radius: I64) {
+		self.BoxBlurRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, radius)
+	}
+
+	/// Applies an in-place separable box blur of `radius` pixels to `[x, x + w) x [y, y + h)`.
+	pub fun BoxBlurRect(var self, x: I64, y: I64, w: I64, h: I64, radius: I64) {
+		if radius <= 0 || w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() {
+			return
+		}
+		let scratchLen = area.w * area.h
+		var scratch = List[U32].WithCapacity(scratchLen)
+		FillRgbaPixels(var scratch, 0u32, scratchLen)
+		let px = self.pixels
+		let cw = self.width
+		let ch = self.height
+		let cl = self.clip
+		fixed (px, scratch) {
+			// SAFETY: `px` and `scratch` are pinned by `fixed` for the duration of this block.
+			var surf = unsafe { SurfaceRgba.FromRaw(px.AsPtr(), px.Len(), cw, ch) }
+			// SAFETY: `scratch` has length `area.w * area.h`.
+			var scratchSlice = unsafe { MutSlice[U32].FromRaw(scratch.AsPtr(), scratch.Len()) }
+			surf.SetClip(cl)
+			surf.BoxBlurRect(x, y, w, h, radius, var scratchSlice)
+		}
+	}
+
 	/// Exports the canvas to Netpbm ASCII PPM (`P3`) format.
 	pub fun ToPpmP3(self) -> String {
 		let px = self.pixels

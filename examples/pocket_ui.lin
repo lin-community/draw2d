@@ -12,7 +12,7 @@ pub fun Main() -> I64 {
 
 	// Screen bezel + 2x crisp nearest-neighbor pixel screen (160x144 -> 320x288)
 	canvas.FillRoundedRectAA(56.0, 56.0, 368.0, 344.0, 18.0, draw2d.Rgba(68, 72, 82, 255))
-	var lcdBuf: Array[U32, 23040] = Array.Zero()
+	let lcdBuf: Array[U32, 23040] = Array.Zero()
 	// SAFETY: `lcdBuf` is a live stack array of `160 * 144` `U32` elements for this function scope.
 	let lcdSlice = unsafe { draw2d.MutSlice[U32].FromRaw(lcdBuf.AsPtr(), lcdBuf.Len()) }
 	var lcd = draw2d.SurfaceRgba.New(lcdSlice, 160, 144)

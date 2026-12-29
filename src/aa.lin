@@ -59,11 +59,15 @@ def SurfaceRgba {
 		let r = RgbaToR(color) as I64
 		let g = RgbaToG(color) as I64
 		let b = RgbaToB(color) as I64
+		let sRBsa = ((r << 16) | b) * baseA
+		let sgSa = g * baseA
+		let invSa = 255 - baseA
 		let baseAF = baseA as F64
 		let ptr = self.buf.AsPtr()
 		let isHoriz = AbsF64(vy) <= 1e-12
 		let isVert = AbsF64(vx) <= 1e-12
 		let coordEps = 1e-6 + (AbsF64(x0) + AbsF64(x1)) * 1e-12
+		let vxInv = vx * invLenSq
 
 		var py = minY
 		for py <= maxY {
@@ -71,11 +75,18 @@ def SurfaceRgba {
 			let span = ComputeLineAaRowSpan(x0, vx, vy, pcy, outer, coordEps, isHoriz, isVert, minX, maxX)
 			if span.valid {
 				let rowBase = py * self.stride
-				let pcyVy = pcy * vy
+				let pcyVyInv = pcy * vy * invLenSq
 				var px = span.x0
+				var pcx = px as F64 + 0.5 - x0
+				var tRaw = pcx * vxInv + pcyVyInv
 				for px <= span.x1 {
-					let pcx = px as F64 + 0.5 - x0
-					let t = ClampF64((pcx * vx + pcyVy) * invLenSq, 0.0, 1.0)
+					let t = if tRaw <= 0.0 {
+						0.0
+					} else if tRaw >= 1.0 {
+						1.0
+					} else {
+						tRaw
+					}
 					let dx = pcx - t * vx
 					let dy = pcy - t * vy
 					let distSq = dx * dx + dy * dy
@@ -90,9 +101,14 @@ def SurfaceRgba {
 							} else {
 								// SAFETY: `(px, py)` is clamped to `self.clip` inside validated surface bounds.
 								let dst = unsafe { ptr[idx] }
+								let outPx = if (dst & 0xFFu32) == 0xFFu32 {
+									BlendPreOpaqueInline(dst, sRBsa, sgSa, invSa)
+								} else {
+									AlphaBlendRgba(dst, color)
+								}
 								// SAFETY: same validated index `idx`.
 								unsafe {
-									ptr[idx] = AlphaBlendRgba(dst, color)
+									ptr[idx] = outPx
 								}
 							}
 						} else {
@@ -100,6 +116,8 @@ def SurfaceRgba {
 							BlendCovUnchecked(ptr, idx, color, r, g, b, baseAF, sdf)
 						}
 					}
+					pcx += 1.0
+					tRaw += vxInv
 					px += 1
 				}
 			}

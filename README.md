@@ -20,9 +20,11 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
   - `DrawLineAA` (capsule SDF with tight per-row scan range), `FillCircleAA`, `StrokeCircleAA` (ring SDF with gap-free 45° diagonals), `FillRoundedRectAA`, `StrokeRoundedRectAA`, `FillTriangleAA` (half-space signed edge distance).
   - `BlitRgbaBuffer` (tightly packed or custom-stride `Slice[U32]` blit with SIMD copy or zero-division SWAR straight-alpha blending and overlap safety).
   - `BlitAlphaMask` & `BlitAlphaMaskStride`: 8-bit grayscale coverage blending with exact zero-division integer rounding `(RgbaToA(color) * coverage + 127) / 255` for direct integration with `lin-community/font` 4x4 supersampled glyphs.
-  - `BlitScaledNearest` (crisp integer-ratio pixel art scaling with a fast `2x` path and 16.16 fixed-point non-integer scaling) & `BlitScaledBilinear` (16.16 fixed-point smooth premultiplied-alpha-safe filtering).
-- **3-Tier SIMD Span Fill & Copy**:
-  - `U8x32` (AVX2 on x86_64) + `U8x16` (NEON / SSE4.2 / WASM32) + scalar fallback with stack-array `Load` (avoiding ARM64 `U8x16.New` issues) and full unaligned tail coverage.
+  - `BlitScaledNearest` (crisp integer-ratio pixel art scaling with a fast `2x` path and 16.16 fixed-point non-integer scaling) & `BlitScaledBilinear` (16.16 fixed-point separable sliding-column smooth filtering, premultiplied-alpha-safe).
+  - `BoxBlur` & `BoxBlurRect` (`@NoGC` O(1)-per-pixel separable horizontal+vertical sliding-window blur with caller-provided `MutSlice[U32]` scratch on `SurfaceRgba`, plus hosted `CanvasRgba` wrappers).
+- **3-Tier SIMD Span Fill, Copy & Bit-Exact `F32x4` Porter-Duff `SrcOver`**:
+  - `U8x32` (AVX2 on x86_64) + 64B-unrolled `U8x16` (NEON / SSE4.2 / WASM32) + scalar fallback for span fill & blit copy.
+  - 4-pixel hardware `F32x4.Fma` straight-alpha `SrcOver` (`BlendRect`, `BlitAlpha`, `BlitRgbaBuffer`, `BlitAlphaMask`, semi-transparent `*AA` spans) — mathematically 0-mismatch bit-exact to `Div255Fast` across all 16,777,216 `(s, d, a)` combinations.
 - **Hosted Convenience Canvases & PPM Snapshots**:
   - `CanvasRgba` and `Canvas565` wrappers with `ToPpmP3()` (ASCII) and `ToPpmP6()` (binary) Netpbm exporters for visual debugging and golden snapshot tests.
   - `Pixels()` returns an independent snapshot copy of the canvas pixel buffer; mutating the returned list never affects the canvas, and later canvas edits never alter previously returned snapshots.
@@ -31,7 +33,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "None0.2.3"
+"lin-community/draw2d" = "0.3.0"
 ```
 
 ```bash
@@ -85,24 +87,20 @@ See [examples/pocket_ui.lin](examples/pocket_ui.lin) for a full 480×800 handhel
 - **Use `BlitAlphaMask` with `lin-community/font`**: For crisp CJK and vector typography, rasterize 4×4 supersampled grayscale glyph masks with `lin-community/font` and blend them onto `SurfaceRgba` / `CanvasRgba` via `BlitAlphaMask` or `BlitAlphaMaskStride`. Reserve the built-in 5×7 font for bare-metal OLEDs and tiny debug HUDs.
 - **Enable HiDPI / DPI-Aware windows on Windows & macOS**: When presenting a `draw2d` software framebuffer through SDL3/desktop backends, enable Windows DPI-Awareness and pass `SDL_WINDOW_HIGH_PIXEL_DENSITY` so Windows does not bitmap-blur the rendered UI. Scale sharp retro pixel screens with `BlitScaledNearest` and smooth artwork/avatars with `BlitScaledBilinear`.
 
-## Performance Baselines
+## Performance Benchmarks (Apple M6, `Lin 0.22.0-rc.1 --opt speed`)
 
-Measured with `lin bench . --samples 5 --time 200ms` (Lin `0.21.3`, `aarch64-macos`, `0 B / 0 allocs/op` across all benchmarks). After the `@file:When` split (`src/simd_fill_x64.lin` vs `src/simd_fill_other.lin`), non-`X86_64` executes the exact `0.2.1` `U8x16` `FillPat16Ptr` / `CopyBytesPtrSimd` loop shape with zero `U8x32` or `BuildTarget.ARCH`/`cpu.Has` branch overhead.
+Measured back-to-back on Apple M6 (`aarch64-macos`, `Lin 0.22.0-rc.1 --opt speed`, 100% `@NoGC`, 0-mismatch bit-exact output):
 
-> Host-load note: During the post-split serial re-bench window, untouched baseline controls shifted ~19%–46% slower (e.g. `BenchPpmP6ExportReuse` 8.1 µs → 12.2 µs, `BenchDrawLineAADiagonal800` 9.6 ms → 14.0 ms); the earlier idle `0.2.2` readings are shown in parentheses for new benchmarks where applicable.
-
-| Benchmark | `0.2.1` Before | `0.2.2` After (re-bench) | Throughput (`0.2.2`) |
-| :--- | ---: | ---: | ---: |
-| `BenchFillRectRgba512` | 20.7 µs | 26.9 µs | 36.33 GB/s |
-| `BenchClearRgba800x480` | 35.7 µs | 40.3 µs | 35.50 GB/s |
-| `BenchBlitOpaque256` | 6.8 µs | 8.0 µs | 30.47 GB/s |
-| `BenchPocketUiFrame480x800` | 1.1 ms | 1.3 ms | - |
-| `BenchPathStrokeRgba` | 19.9 µs | 23.4 µs | - |
-| `BenchPpmP6ExportReuse` | 10.7 µs | 12.2 µs *(8.1 µs earlier)* | 960.8 MB/s |
-| `BenchDrawLineAADiagonal800` *(new)* | - | 14.0 ms *(9.6 ms idle)* | - |
-| `BenchBlendRectAlpha512` *(new)* | - | 1.2 ms *(881.4 µs idle)* | 808.9 MB/s |
-| `BenchBlitRgbaBufferAlpha256` *(new)* | - | 828.0 µs *(621.4 µs idle)* | 302.0 MB/s |
-| `BenchBlitScaledBilinear256to512` *(new)* | - | 9.1 ms *(5.9 ms idle)* | 110.1 MB/s |
+| Workload | `v0.2.4` (before) | `v0.3.0` (after) | Throughput (`v0.3.0`) | Speedup |
+| :--- | ---: | ---: | ---: | ---: |
+| `BlitAlpha 256×256` (varying alpha) | `1080.7 µs` | `86.9 µs` | `3.02 GB/s` | **12.4×** |
+| `BlitAlphaMask 256×256` (8-bit glyph mask) | `1342.4 µs` | `123.6 µs` | `2.12 GB/s` | **10.9×** |
+| `FillCircleAA r=120` (alpha=160) | `671.4 µs` | `94.8 µs` | - | **7.1×** |
+| `BlitRgbaBuffer Alpha 256×256` (varying) | `383.5 µs` | `87.5 µs` | `3.00 GB/s` | **4.4×** |
+| `BlendRect 512×512` (constant SrcOver) | `757.2 µs` | `241.2 µs` | `4.35 GB/s` | **3.14×** |
+| `FillRect 512×512` (64B unrolled `U8x16`) | `28.58 µs` | `14.34 µs` | `73.1 GB/s` | **2.0×** |
+| `BlitScaledBilinear 256→512` | `3887.3 µs` | `2114.9 µs` | `0.50 GB/s` | **1.84×** |
+| `DrawLineAA 64× diag 800×600` | `10093.6 µs` | `9381.9 µs` | - | **1.08×** |
 
 ## Known Limitations
 

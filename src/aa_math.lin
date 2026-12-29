@@ -78,6 +78,14 @@ fun WriteSolidSpanUnchecked(ptr: *U32, rowBase: I64, x0: I64, x1: I64, color: U3
 		}
 		return
 	}
+	let count = x1 - x0
+	if count >= 4 {
+		// SAFETY: caller guarantees `[x0, x1)` on this row lies within clipped surface bounds.
+		unsafe {
+			BlendConstSpanPtrSimd(ptr + (rowBase + x0), count, color)
+		}
+		return
+	}
 	var x = x0
 	for x < x1 {
 		let idx = rowBase + x
@@ -108,12 +116,17 @@ fun BlendCovUnchecked(ptr: *U32, idx: I64, color: U32, r: I64, g: I64, b: I64, b
 		}
 		return
 	}
-	let src = Rgba(r, g, b, effAlpha)
 	// SAFETY: caller guarantees `idx` lies within clipped surface bounds.
 	let dst = unsafe { ptr[idx] }
+	let outPx = if (dst & 0xFFu32) == 0xFFu32 {
+		let sRBsa = ((r << 16) | b) * effAlpha
+		BlendPreOpaqueInline(dst, sRBsa, g * effAlpha, 255 - effAlpha)
+	} else {
+		AlphaBlendRgba(dst, Rgba(r, g, b, effAlpha))
+	}
 	// SAFETY: same validated index `idx`.
 	unsafe {
-		ptr[idx] = AlphaBlendRgba(dst, src)
+		ptr[idx] = outPx
 	}
 }
 

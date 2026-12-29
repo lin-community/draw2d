@@ -20,9 +20,11 @@
   - `DrawLineAA`（紧致每行扫描区间胶囊 SDF）、`FillCircleAA`、`StrokeCircleAA`（圆环 SDF，彻底消除 45° 斜向缺像素）、`FillRoundedRectAA`、`StrokeRoundedRectAA`、`FillTriangleAA`（半空间有向边距离）。
   - `BlitRgbaBuffer`（支持自定义 stride 的 `Slice[U32]` 零拷贝 blit，支持 SIMD 不透明拷贝与零除法 SWAR 直通 Alpha 混合及自重叠安全）。
   - `BlitAlphaMask` 与 `BlitAlphaMaskStride`：8 位灰度覆盖率混合，采用精确零除法整数舍入 `(RgbaToA(color) * coverage + 127) / 255`，可直连 `lin-community/font` 4×4 超采样字形。
-  - `BlitScaledNearest`（锐利整数倍像素屏缩放，内置 `2x` 快路径及 16.16 定点非整数缩放）与 `BlitScaledBilinear`（16.16 定点平滑双线性滤波，兼顾半透明 Alpha 无黑边）。
-- **三档 SIMD 填充与拷贝**：
-  - `U8x32`（x86_64 AVX2）+ `U8x16`（NEON / SSE4.2 / WASM32）+ 标量回退，采用栈数组 + `Load`（规避 ARM64 `U8x16.New` 问题），完整支持非对齐尾部。
+  - `BlitScaledNearest`（锐利整数倍像素屏缩放，内置 `2x` 快路径及 16.16 定点非整数缩放）与 `BlitScaledBilinear`（16.16 定点可分离滑动列平滑双线性滤波，兼顾半透明 Alpha 无黑边）。
+  - `BoxBlur` 与 `BoxBlurRect`（`@NoGC` O(1)/像素可分离水平+垂直滑动窗口盒式模糊，`SurfaceRgba` 零分配复用调用方 `MutSlice[U32]` 缓冲，`CanvasRgba` 提供便捷宿主封装）。
+- **三档 SIMD 填充/拷贝与比特精确 `F32x4` Porter-Duff `SrcOver`**：
+  - `U8x32`（x86_64 AVX2）+ 64 字节展开 `U8x16`（NEON / SSE4.2 / WASM32）+ 标量回退。
+  - 4 像素硬件 `F32x4.Fma` 直通 Alpha `SrcOver`（覆盖 `BlendRect`、`BlitAlpha`、`BlitRgbaBuffer`、`BlitAlphaMask` 与半透明 `*AA` 图元）——在全部 16,777,216 组 `(s, d, a)` 组合上与 `Div255Fast` 零误差比特一致。
 - **宿主便捷画布与 PPM 快照导出**：
   - `CanvasRgba` 与 `Canvas565` 封装提供 `ToPpmP3()`（ASCII）与 `ToPpmP6()`（二进制）Netpbm 导出器，便于可视化调试与黄金快照测试。
   - `Pixels()` 返回画布像素缓冲的独立快照副本；修改返回列表不会影响画布，后续画布编辑也不会改动先前返回的快照。
@@ -83,24 +85,20 @@ pub fun RenderOledFrame() -> U8 {
 - **搭配 `lin-community/font` 使用 `BlitAlphaMask`**：渲染中文或矢量抗锯齿文字时，使用 `lin-community/font` 生成 4×4 超采样灰度字形掩码，再通过 `BlitAlphaMask` / `BlitAlphaMaskStride` 合成至 `SurfaceRgba` 或 `CanvasRgba`；内置 5×7 点阵仅推荐用于裸机 OLED 或极简调试 HUD。
 - **Windows / 桌面窗口开启 HiDPI / DPI-Aware**：在 Windows 桌面后端展示 `draw2d` 软件帧缓冲时，请务必开启 Windows DPI-Aware（如 SDL3 的 `SDL_WINDOW_HIGH_PIXEL_DENSITY`），防止系统位图拉伸导致文字和线条发糊。复古像素游戏画面使用 `BlitScaledNearest` 做整数倍锐利放大，头像或背景使用 `BlitScaledBilinear` 平滑缩放。
 
-## 性能基线
+## 性能基准（Apple M6，`Lin 0.22.0-rc.1 --opt speed`）
 
-基于 `lin bench . --samples 5 --time 200ms`（Lin `0.21.3`，`aarch64-macos`，全部基准均为 `0 B / 0 allocs/op`）实测。通过 `@file:When` 拆分为 `src/simd_fill_x64.lin` 与 `src/simd_fill_other.lin` 后，非 `X86_64` 平台直接执行与 `0.2.1` 完全一致的 `U8x16` `FillPat16Ptr` / `CopyBytesPtrSimd` 循环，零 `U8x32` 与 `BuildTarget.ARCH`/`cpu.Has` 分支开销。
+于 Apple M6（`aarch64-macos`，`Lin 0.22.0-rc.1 --opt speed`，100% `@NoGC`，输出与标量零误差比特一致）同机前后对比实测：
 
-> 负载说明：本次拆分后串行复测窗口内，未改动的对照组整体偏慢约 19%–46%（如 `BenchPpmP6ExportReuse` 8.1 µs → 12.2 µs、`BenchDrawLineAADiagonal800` 9.6 ms → 14.0 ms）；新增基准括号内同步保留此前空闲窗口实测值供参考。
-
-| 基准测试 | `0.2.1` Before | `0.2.2` After（复测） | 吞吐（`0.2.2`） |
-| :--- | ---: | ---: | ---: |
-| `BenchFillRectRgba512` | 20.7 µs | 26.9 µs | 36.33 GB/s |
-| `BenchClearRgba800x480` | 35.7 µs | 40.3 µs | 35.50 GB/s |
-| `BenchBlitOpaque256` | 6.8 µs | 8.0 µs | 30.47 GB/s |
-| `BenchPocketUiFrame480x800` | 1.1 ms | 1.3 ms | - |
-| `BenchPathStrokeRgba` | 19.9 µs | 23.4 µs | - |
-| `BenchPpmP6ExportReuse` | 10.7 µs | 12.2 µs *(此前 8.1 µs)* | 960.8 MB/s |
-| `BenchDrawLineAADiagonal800` *(新增)* | - | 14.0 ms *(空闲 9.6 ms)* | - |
-| `BenchBlendRectAlpha512` *(新增)* | - | 1.2 ms *(空闲 881.4 µs)* | 808.9 MB/s |
-| `BenchBlitRgbaBufferAlpha256` *(新增)* | - | 828.0 µs *(空闲 621.4 µs)* | 302.0 MB/s |
-| `BenchBlitScaledBilinear256to512` *(新增)* | - | 9.1 ms *(空闲 5.9 ms)* | 110.1 MB/s |
+| 测试项 | `v0.2.4`（优化前） | `v0.3.0`（优化后） | 吞吐（`v0.3.0`） | 加速比 |
+| :--- | ---: | ---: | ---: | ---: |
+| `BlitAlpha 256×256`（逐像素变 Alpha） | `1080.7 µs` | `86.9 µs` | `3.02 GB/s` | **12.4×** |
+| `BlitAlphaMask 256×256`（8 位字形掩码） | `1342.4 µs` | `123.6 µs` | `2.12 GB/s` | **10.9×** |
+| `FillCircleAA r=120`（alpha=160） | `671.4 µs` | `94.8 µs` | - | **7.1×** |
+| `BlitRgbaBuffer Alpha 256×256`（变 Alpha） | `383.5 µs` | `87.5 µs` | `3.00 GB/s` | **4.4×** |
+| `BlendRect 512×512`（常量 SrcOver） | `757.2 µs` | `241.2 µs` | `4.35 GB/s` | **3.14×** |
+| `FillRect 512×512`（64B 展开 `U8x16`） | `28.58 µs` | `14.34 µs` | `73.1 GB/s` | **2.0×** |
+| `BlitScaledBilinear 256→512` | `3887.3 µs` | `2114.9 µs` | `0.50 GB/s` | **1.84×** |
+| `DrawLineAA 64× 对角线 800×600` | `10093.6 µs` | `9381.9 µs` | - | **1.08×** |
 
 ## 已知限制
 

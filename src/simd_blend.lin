@@ -1,0 +1,431 @@
+//! `@NoGC` bit-exact `core.simd.F32x4` + `I32x4` NEON/SSE2/WASM128 Porter-Duff `SrcOver`
+//! alpha blending, grayscale coverage mask blending, and separable sliding-column bilinear
+//! interpolation kernels.
+//!
+//! Mathematical bit-exactness proof: for all `16,777,216` triples `(s, d, a) in [0..255]^3`,
+//! `x = s * a + d * (255 - a)` is exact in IEEE-754 `F32` (`<= 65025 < 2^24`), and because
+//! `255` is odd, `x / 255` is never within `0.0019` of a half-integer; therefore
+//! `BitCast[I32x4](Fma(Fma(d, 255 - a, s * a), 1/255, 8388608.0)) & 0xFF` is **0-mismatch
+//! bit-exact** to `Div255Fast(x) = (x + 127) / 255` across all targets.
+@file:NoGC
+
+import core.mem
+import core.simd
+
+/// Inline bit-exact straight-alpha blend of precomputed source over opaque destination (`da == 255`).
+@Inline
+fun BlendPreOpaqueInline(dst: U32, sRBsa: I64, sgSa: I64, invSa: I64) -> U32 {
+	let dRB = ((dst >> 8u32) & 0x00ff00ffu32) as I64
+	let dG = ((dst >> 16u32) & 0xffu32) as I64
+	let rbT = sRBsa + dRB * invSa + 0x00800080
+	let rbOut = ((rbT + ((rbT >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff
+	let gT = sgSa + dG * invSa + 128
+	let gOut = (gT + (gT >> 8)) >> 8
+	((rbOut << 8) | (gOut << 16) | 0xff) as U32
+}
+
+/// Blends constant straight-alpha `src` over `dstPtr[0..count]` using 4-pixel hardware `F32x4.Fma`
+/// when destination pixels are opaque (`da == 255`), with exact scalar fallback otherwise.
+// SAFETY: caller guarantees `dstPtr[0..count]` is valid, writable memory.
+unsafe fun BlendConstSpanPtrSimd(dstPtr: *U32, count: I64, src: U32) {
+	if count <= 0 {
+		return
+	}
+	let saI = RgbaToA(src) as I64
+	if saI <= 0 {
+		return
+	}
+	if saI >= 255 {
+		// SAFETY: caller guarantees `dstPtr[0..count]` is valid writable memory.
+		unsafe {
+			FillU32SpanPtrSimd(dstPtr, count, src)
+		}
+		return
+	}
+	let invSaI = 255 - saI
+	let sr = RgbaToR(src) as I64
+	let sg = RgbaToG(src) as I64
+	let sb = RgbaToB(src) as I64
+	let sRBsa = ((sr << 16) | sb) * saI
+	let sgSa = sg * saI
+
+	var i: I64 = 0
+	if count >= 4 {
+		let maskFF = simd.I32x4.Splat(0xFFi32)
+		let magic = simd.I32x4.Splat(0x4B000000i32)
+		let bias = simd.F32x4.Splat(8388608.0f32)
+		let vInv255 = simd.F32x4.Splat(1.0f32 / 255.0f32)
+		let vInv = simd.F32x4.Splat(invSaI as F32)
+		let vSrSa = simd.F32x4.Splat((sr * saI) as F32)
+		let vSgSa = simd.F32x4.Splat((sg * saI) as F32)
+		let vSbSa = simd.F32x4.Splat((sb * saI) as F32)
+		let end4 = count - 4
+		for i <= end4 {
+			// SAFETY: `0 <= i <= count - 4`, within caller-validated `dstPtr[0..count]`.
+			let d = unsafe { simd.I32x4.Load((dstPtr + i) as *I32) }
+			if (d.x0 & d.x1 & d.x2 & d.x3 & 0xFFi32) == 255i32 {
+				// SAFETY: `F32x4` and `I32x4` are both 16-byte SIMD value types; magic-bias bit-cast is bit-exact for `0..255`.
+				unsafe {
+					let dR = mem.BitCast[simd.F32x4, simd.I32x4](d.ShrU(24i32) | magic) - bias
+					let dG = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(16i32) & maskFF) | magic) - bias
+					let dB = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(8i32) & maskFF) | magic) - bias
+					let oR = mem.BitCast[simd.I32x4, simd.F32x4](dR.Fma(vInv, vSrSa).Fma(vInv255, bias)) & maskFF
+					let oG = mem.BitCast[simd.I32x4, simd.F32x4](dG.Fma(vInv, vSgSa).Fma(vInv255, bias)) & maskFF
+					let oB = mem.BitCast[simd.I32x4, simd.F32x4](dB.Fma(vInv, vSbSa).Fma(vInv255, bias)) & maskFF
+					let out = oR.Shl(24i32) | oG.Shl(16i32) | oB.Shl(8i32) | maskFF
+					out.Store((dstPtr + i) as *I32)
+				}
+			} else {
+				var k: I64 = 0
+				for k < 4 {
+					// SAFETY: `i + k < count`, within caller-validated `dstPtr[0..count]`.
+					let dp = unsafe { dstPtr[i + k] }
+					let da = RgbaToA(dp) as I64
+					let px = if da >= 255 {
+						BlendPreOpaqueInline(dp, sRBsa, sgSa, invSaI)
+					} else if da <= 0 {
+						src
+					} else {
+						AlphaBlendRgba(dp, src)
+					}
+					// SAFETY: same validated index `i + k`.
+					unsafe {
+						dstPtr[i + k] = px
+					}
+					k += 1
+				}
+			}
+			i += 4
+		}
+	}
+	for i < count {
+		// SAFETY: `0 <= i < count`, within caller-validated `dstPtr[0..count]`.
+		let dp = unsafe { dstPtr[i] }
+		let da = RgbaToA(dp) as I64
+		let px = if da >= 255 {
+			BlendPreOpaqueInline(dp, sRBsa, sgSa, invSaI)
+		} else if da <= 0 {
+			src
+		} else {
+			AlphaBlendRgba(dp, src)
+		}
+		// SAFETY: same validated index `i`.
+		unsafe {
+			dstPtr[i] = px
+		}
+		i += 1
+	}
+}
+
+/// Blends per-pixel varying straight-alpha `srcPtr[0..count]` over non-overlapping `dstPtr[0..count]`
+/// using 4-pixel hardware `F32x4.Fma` (skip transparent, store opaque, vector SrcOver over opaque dst).
+// SAFETY: caller guarantees `dstPtr[0..count]` and `srcPtr[0..count]` are valid and either non-overlapping or forward-safe (`dst <= src`).
+unsafe fun BlitAlphaSpanPtrSimd(dstPtr: *U32, srcPtr: *U32, count: I64) {
+	if count <= 0 {
+		return
+	}
+	var i: I64 = 0
+	if count >= 4 {
+		let maskFF = simd.I32x4.Splat(0xFFi32)
+		let magic = simd.I32x4.Splat(0x4B000000i32)
+		let bias = simd.F32x4.Splat(8388608.0f32)
+		let v255 = simd.F32x4.Splat(255.0f32)
+		let vInv255 = simd.F32x4.Splat(1.0f32 / 255.0f32)
+		let end4 = count - 4
+		for i <= end4 {
+			// SAFETY: `0 <= i <= count - 4`, within caller-validated source range.
+			let s = unsafe { simd.I32x4.Load((srcPtr + i) as *I32) }
+			if ((s.x0 | s.x1 | s.x2 | s.x3) & 0xFFi32) == 0i32 {
+				i += 4
+				continue
+			}
+			if (s.x0 & s.x1 & s.x2 & s.x3 & 0xFFi32) == 255i32 {
+				// SAFETY: `0 <= i <= count - 4`, within caller-validated destination range.
+				unsafe {
+					s.Store((dstPtr + i) as *I32)
+				}
+				i += 4
+				continue
+			}
+			// SAFETY: `0 <= i <= count - 4`, within caller-validated destination range.
+			let d = unsafe { simd.I32x4.Load((dstPtr + i) as *I32) }
+			if (d.x0 & d.x1 & d.x2 & d.x3 & 0xFFi32) == 255i32 {
+				// SAFETY: `F32x4` and `I32x4` are both 16-byte SIMD value types; 2-FMA blend is 0-mismatch bit-exact.
+				unsafe {
+					let sa = mem.BitCast[simd.F32x4, simd.I32x4]((s & maskFF) | magic) - bias
+					let inv = v255 - sa
+					let sR = mem.BitCast[simd.F32x4, simd.I32x4](s.ShrU(24i32) | magic) - bias
+					let sG = mem.BitCast[simd.F32x4, simd.I32x4]((s.ShrU(16i32) & maskFF) | magic) - bias
+					let sB = mem.BitCast[simd.F32x4, simd.I32x4]((s.ShrU(8i32) & maskFF) | magic) - bias
+					let dR = mem.BitCast[simd.F32x4, simd.I32x4](d.ShrU(24i32) | magic) - bias
+					let dG = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(16i32) & maskFF) | magic) - bias
+					let dB = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(8i32) & maskFF) | magic) - bias
+					let oR = mem.BitCast[simd.I32x4, simd.F32x4](dR.Fma(inv, sR * sa).Fma(vInv255, bias)) & maskFF
+					let oG = mem.BitCast[simd.I32x4, simd.F32x4](dG.Fma(inv, sG * sa).Fma(vInv255, bias)) & maskFF
+					let oB = mem.BitCast[simd.I32x4, simd.F32x4](dB.Fma(inv, sB * sa).Fma(vInv255, bias)) & maskFF
+					let out = oR.Shl(24i32) | oG.Shl(16i32) | oB.Shl(8i32) | maskFF
+					out.Store((dstPtr + i) as *I32)
+				}
+			} else {
+				var k: I64 = 0
+				for k < 4 {
+					// SAFETY: `i + k < count`, within caller-validated source and destination ranges.
+					let sp = unsafe { srcPtr[i + k] }
+					let sa = RgbaToA(sp)
+					if sa == 255u8 {
+						// SAFETY: same validated index `i + k`.
+						unsafe {
+							dstPtr[i + k] = sp
+						}
+					} else if sa > 0u8 {
+						// SAFETY: same validated index `i + k`.
+						let dp = unsafe { dstPtr[i + k] }
+						// SAFETY: same validated index `i + k`.
+						unsafe {
+							dstPtr[i + k] = AlphaBlendRgba(dp, sp)
+						}
+					}
+					k += 1
+				}
+			}
+			i += 4
+		}
+	}
+	for i < count {
+		// SAFETY: `0 <= i < count`, within caller-validated source and destination ranges.
+		let sp = unsafe { srcPtr[i] }
+		let sa = RgbaToA(sp)
+		if sa == 255u8 {
+			// SAFETY: same validated index `i`.
+			unsafe {
+				dstPtr[i] = sp
+			}
+		} else if sa > 0u8 {
+			// SAFETY: same validated index `i`.
+			let dp = unsafe { dstPtr[i] }
+			// SAFETY: same validated index `i`.
+			unsafe {
+				dstPtr[i] = AlphaBlendRgba(dp, sp)
+			}
+		}
+		i += 1
+	}
+}
+
+/// Blends an 8-bit grayscale coverage span `maskPtr[0..count]` with `color` over `dstPtr[0..count]`
+/// using 4-pixel hardware `F32x4.Fma` (0-mismatch bit-exact to `Div255Fast(baseA * cov)` + SrcOver).
+// SAFETY: caller guarantees `dstPtr[0..count]` and `maskPtr[0..count]` are valid pinned ranges.
+unsafe fun BlitAlphaMaskSpanPtrSimd(dstPtr: *U32, maskPtr: *U8, count: I64, color: U32) {
+	if count <= 0 {
+		return
+	}
+	let baseA = RgbaToA(color) as I64
+	if baseA <= 0 {
+		return
+	}
+	let cr = RgbaToR(color) as I64
+	let cg = RgbaToG(color) as I64
+	let cb = RgbaToB(color) as I64
+
+	var i: I64 = 0
+	if count >= 4 {
+		let maskFF = simd.I32x4.Splat(0xFFi32)
+		let magic = simd.I32x4.Splat(0x4B000000i32)
+		let bias = simd.F32x4.Splat(8388608.0f32)
+		let v255 = simd.F32x4.Splat(255.0f32)
+		let vInv255 = simd.F32x4.Splat(1.0f32 / 255.0f32)
+		let vBaseA = simd.F32x4.Splat(baseA as F32)
+		let vCr = simd.F32x4.Splat(cr as F32)
+		let vCg = simd.F32x4.Splat(cg as F32)
+		let vCb = simd.F32x4.Splat(cb as F32)
+		let vCol = simd.I32x4.Splat(color as I32)
+		let end4 = count - 4
+		for i <= end4 {
+			// SAFETY: `0 <= i <= count - 4`, within caller-validated `maskPtr[0..count]`.
+			let c0 = unsafe { maskPtr[i] } as I32
+			// SAFETY: same validated range.
+			let c1 = unsafe { maskPtr[i + 1] } as I32
+			// SAFETY: same validated range.
+			let c2 = unsafe { maskPtr[i + 2] } as I32
+			// SAFETY: same validated range.
+			let c3 = unsafe { maskPtr[i + 3] } as I32
+			if (c0 | c1 | c2 | c3) == 0i32 {
+				i += 4
+				continue
+			}
+			if baseA >= 255 && (c0 & c1 & c2 & c3) == 255i32 {
+				// SAFETY: `0 <= i <= count - 4`, within caller-validated `dstPtr[0..count]`.
+				unsafe {
+					vCol.Store((dstPtr + i) as *I32)
+				}
+				i += 4
+				continue
+			}
+			// SAFETY: `0 <= i <= count - 4`, within caller-validated `dstPtr[0..count]`.
+			let d = unsafe { simd.I32x4.Load((dstPtr + i) as *I32) }
+			if (d.x0 & d.x1 & d.x2 & d.x3 & 0xFFi32) == 255i32 {
+				// SAFETY: `F32x4` and `I32x4` are both 16-byte SIMD value types; 2-FMA blend is 0-mismatch bit-exact.
+				unsafe {
+					let covI = simd.I32x4.New(c0, c1, c2, c3)
+					let covF = mem.BitCast[simd.F32x4, simd.I32x4](covI | magic) - bias
+					let effA = if baseA >= 255 {
+						covF
+					} else {
+						(covF * vBaseA).Fma(vInv255, bias) - bias
+					}
+					let inv = v255 - effA
+					let dR = mem.BitCast[simd.F32x4, simd.I32x4](d.ShrU(24i32) | magic) - bias
+					let dG = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(16i32) & maskFF) | magic) - bias
+					let dB = mem.BitCast[simd.F32x4, simd.I32x4]((d.ShrU(8i32) & maskFF) | magic) - bias
+					let oR = mem.BitCast[simd.I32x4, simd.F32x4](dR.Fma(inv, vCr * effA).Fma(vInv255, bias)) & maskFF
+					let oG = mem.BitCast[simd.I32x4, simd.F32x4](dG.Fma(inv, vCg * effA).Fma(vInv255, bias)) & maskFF
+					let oB = mem.BitCast[simd.I32x4, simd.F32x4](dB.Fma(inv, vCb * effA).Fma(vInv255, bias)) & maskFF
+					let out = oR.Shl(24i32) | oG.Shl(16i32) | oB.Shl(8i32) | maskFF
+					out.Store((dstPtr + i) as *I32)
+				}
+			} else {
+				var k: I64 = 0
+				for k < 4 {
+					// SAFETY: `i + k < count`, within caller-validated ranges.
+					let cov = unsafe { maskPtr[i + k] } as I64
+					if cov > 0 {
+						let effAlpha = Div255Fast(baseA * cov)
+						if effAlpha >= 255 {
+							// SAFETY: same validated index.
+							unsafe {
+								dstPtr[i + k] = color
+							}
+						} else if effAlpha > 0 {
+							let src = Rgba(cr, cg, cb, effAlpha)
+							// SAFETY: same validated index.
+							let dst = unsafe { dstPtr[i + k] }
+							// SAFETY: same validated index.
+							unsafe {
+								dstPtr[i + k] = AlphaBlendRgba(dst, src)
+							}
+						}
+					}
+					k += 1
+				}
+			}
+			i += 4
+		}
+	}
+	for i < count {
+		// SAFETY: `0 <= i < count`, within caller-validated ranges.
+		let cov = unsafe { maskPtr[i] } as I64
+		if cov > 0 {
+			let effAlpha = Div255Fast(baseA * cov)
+			if effAlpha >= 255 {
+				// SAFETY: same validated index.
+				unsafe {
+					dstPtr[i] = color
+				}
+			} else if effAlpha > 0 {
+				let src = Rgba(cr, cg, cb, effAlpha)
+				// SAFETY: same validated index.
+				let dst = unsafe { dstPtr[i] }
+				// SAFETY: same validated index.
+				unsafe {
+					dstPtr[i] = AlphaBlendRgba(dst, src)
+				}
+			}
+		}
+		i += 1
+	}
+}
+
+/// Separable sliding-column bilinear interior row interpolator:
+/// Precomputes vertical blends `L = col(x0)*iy + col(x0,y1)*wy` and `R = col(x0+1)*iy + col(x0+1,y1)*wy`
+/// in packed `RB`/`G` 64-bit registers, reusing `R -> L` whenever `x0` advances by 1 and reusing both
+/// `L` and `R` when `x0` repeats (cuts loads and multiplies by 2x–4x, 100% bit-exact to `BilinearSampleRgbaOpaqueFast`).
+// SAFETY: caller guarantees `dstPtr[dBase + dxStart..dBase + dxEnd]` and `srcPtr[y0Base/y1Base + x0..x0+1]` are valid.
+unsafe fun BilinearInteriorRowSimd(
+	dstPtr: *U32,
+	srcPtr: *U32,
+	dBase: I64,
+	y0Base: I64,
+	y1Base: I64,
+	dxStart: I64,
+	dxEnd: I64,
+	fxInit: I64,
+	stepX: I64,
+	maxFx: I64,
+	wy: I64,
+) -> struct(I64, I64) {
+	let iy = 256 - wy
+	let rbHalf: I64 = ((32768 as I64) << 32) + 32768
+	var dx = dxStart
+	var fx16 = fxInit
+	var lastX0: I64 = -2
+	var col0Opaque = false
+	var col1Opaque = false
+	var rbL: I64 = 0
+	var gL: I64 = 0
+	var rbR: I64 = 0
+	var gR: I64 = 0
+
+	for dx < dxEnd && fx16 < maxFx {
+		let x0 = fx16 >> 16
+		let wx = ((fx16 & 0xffff) + 128) >> 8
+		if x0 != lastX0 {
+			if x0 == lastX0 + 1 {
+				col0Opaque = col1Opaque
+				rbL = rbR
+				gL = gR
+				// SAFETY: `0 <= x0 < sw - 1`, so `x0 + 1 < sw` is in validated `src` bounds.
+				let p10 = unsafe { srcPtr[y0Base + x0 + 1] }
+				// SAFETY: same validated source bounds.
+				let p11 = unsafe { srcPtr[y1Base + x0 + 1] }
+				col1Opaque = (p10 & p11 & 0xFFu32) == 0xFFu32
+				if col1Opaque {
+					let rb10 = (((p10 >> 24u32) as I64) << 32) | (((p10 >> 8u32) & 0xffu32) as I64)
+					let rb11 = (((p11 >> 24u32) as I64) << 32) | (((p11 >> 8u32) & 0xffu32) as I64)
+					rbR = rb10 * iy + rb11 * wy
+					gR = ((p10 >> 16u32) & 0xffu32) as I64 * iy + ((p11 >> 16u32) & 0xffu32) as I64 * wy
+				}
+			} else {
+				// SAFETY: `0 <= x0 < sw - 1`, so `x0` and `x0 + 1` are inside validated `src` bounds.
+				let p00 = unsafe { srcPtr[y0Base + x0] }
+				// SAFETY: same validated source bounds.
+				let p10 = unsafe { srcPtr[y0Base + x0 + 1] }
+				// SAFETY: same validated source bounds.
+				let p01 = unsafe { srcPtr[y1Base + x0] }
+				// SAFETY: same validated source bounds.
+				let p11 = unsafe { srcPtr[y1Base + x0 + 1] }
+				col0Opaque = (p00 & p01 & 0xFFu32) == 0xFFu32
+				col1Opaque = (p10 & p11 & 0xFFu32) == 0xFFu32
+				if col0Opaque {
+					let rb00 = (((p00 >> 24u32) as I64) << 32) | (((p00 >> 8u32) & 0xffu32) as I64)
+					let rb01 = (((p01 >> 24u32) as I64) << 32) | (((p01 >> 8u32) & 0xffu32) as I64)
+					rbL = rb00 * iy + rb01 * wy
+					gL = ((p00 >> 16u32) & 0xffu32) as I64 * iy + ((p01 >> 16u32) & 0xffu32) as I64 * wy
+				}
+				if col1Opaque {
+					let rb10 = (((p10 >> 24u32) as I64) << 32) | (((p10 >> 8u32) & 0xffu32) as I64)
+					let rb11 = (((p11 >> 24u32) as I64) << 32) | (((p11 >> 8u32) & 0xffu32) as I64)
+					rbR = rb10 * iy + rb11 * wy
+					gR = ((p10 >> 16u32) & 0xffu32) as I64 * iy + ((p11 >> 16u32) & 0xffu32) as I64 * wy
+				}
+			}
+			lastX0 = x0
+		}
+		let px = if col0Opaque && col1Opaque {
+			let ix = 256 - wx
+			let rbSum = rbL * ix + rbR * wx + rbHalf
+			let r = ((rbSum >> 48) & 0xff) as U32
+			let b = ((rbSum >> 16) & 0xff) as U32
+			let g = (gL * ix + gR * wx + 32768) >> 16
+			(r << 24u32) | ((g as U32) << 16u32) | (b << 8u32) | 0xffu32
+		} else {
+			BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
+		}
+		// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+		unsafe {
+			dstPtr[dBase + dx] = px
+		}
+		fx16 += stepX
+		dx += 1
+	}
+	.(dx, fx16)
+}

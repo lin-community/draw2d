@@ -254,31 +254,56 @@ def SurfaceRgba {
 		}
 		let sX0 = dstArea.x - dstX
 		let sY0 = dstArea.y - dstY
+		let copyW = dstArea.w
+		let copyH = dstArea.h
 		let dstPtr = self.buf.AsPtr()
 		let srcPtr = src.buf.AsPtr()
+		let dAddr = dstPtr as USize
+		let sAddr = srcPtr as USize
+		let mayAlias = RangesOverlap(dAddr, (self.buf.Len() * 4) as USize, sAddr, (src.buf.Len() * 4) as USize)
+		if !mayAlias && copyW == self.stride && copyW == src.stride {
+			// SAFETY: `dst` and `src` are non-overlapping and clamped to validated bounds.
+			unsafe {
+				BlitAlphaSpanPtrSimd(
+					dstPtr + (dstArea.y * self.stride + dstArea.x),
+					srcPtr + (sY0 * src.stride + sX0),
+					copyW * copyH,
+				)
+			}
+			return
+		}
 		var r = 0
-		for r < dstArea.h {
+		for r < copyH {
 			let dBase = (dstArea.y + r) * self.stride + dstArea.x
 			let sBase = (sY0 + r) * src.stride + sX0
-			var c = 0
-			for c < dstArea.w {
-				// SAFETY: `sBase + c` lies within validated `src` bounds.
-				let sp = unsafe { srcPtr[sBase + c] }
-				let sa = RgbaToA(sp)
-				if sa == 255u8 {
-					// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
-					unsafe {
-						dstPtr[dBase + c] = sp
-					}
-				} else if sa > 0u8 {
-					// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
-					let dp = unsafe { dstPtr[dBase + c] }
-					// SAFETY: same validated destination index.
-					unsafe {
-						dstPtr[dBase + c] = AlphaBlendRgba(dp, sp)
-					}
+			let rowDAddr = dAddr + (dBase * 4) as USize
+			let rowSAddr = sAddr + (sBase * 4) as USize
+			if !mayAlias || !RangesOverlap(rowDAddr, (copyW * 4) as USize, rowSAddr, (copyW * 4) as USize) {
+				// SAFETY: row ranges are non-overlapping and clamped to validated bounds.
+				unsafe {
+					BlitAlphaSpanPtrSimd(dstPtr + dBase, srcPtr + sBase, copyW)
 				}
-				c += 1
+			} else {
+				var c = 0
+				for c < copyW {
+					// SAFETY: `sBase + c` lies within validated `src` bounds.
+					let sp = unsafe { srcPtr[sBase + c] }
+					let sa = RgbaToA(sp)
+					if sa == 255u8 {
+						// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+						unsafe {
+							dstPtr[dBase + c] = sp
+						}
+					} else if sa > 0u8 {
+						// SAFETY: `dBase + c` lies within validated `dstArea` bounds.
+						let dp = unsafe { dstPtr[dBase + c] }
+						// SAFETY: same validated destination index.
+						unsafe {
+							dstPtr[dBase + c] = AlphaBlendRgba(dp, sp)
+						}
+					}
+					c += 1
+				}
 			}
 			r += 1
 		}
@@ -312,39 +337,26 @@ def SurfaceRgba {
 		}
 		let mX0 = dstArea.x - x
 		let mY0 = dstArea.y - y
-		let cr = RgbaToR(color) as I64
-		let cg = RgbaToG(color) as I64
-		let cb = RgbaToB(color) as I64
 		let dstPtr = self.buf.AsPtr()
 		fixed (mask) {
 			// SAFETY: `mask` is pinned by `fixed` and non-empty for the duration of this block.
 			let maskPtr = unsafe { mask.AsPtr() }
+			if dstArea.w == self.stride && dstArea.w == stride {
+				let dStart = dstArea.y * self.stride + dstArea.x
+				let mStart = mY0 * stride + mX0
+				// SAFETY: full-stride contiguous spans lie inside validated surface and mask bounds.
+				unsafe {
+					BlitAlphaMaskSpanPtrSimd(dstPtr + dStart, maskPtr + mStart, dstArea.w * dstArea.h, color)
+				}
+				return
+			}
 			var r = 0
 			for r < dstArea.h {
 				let dBase = (dstArea.y + r) * self.stride + dstArea.x
 				let mBase = (mY0 + r) * stride + mX0
-				var c = 0
-				for c < dstArea.w {
-					// SAFETY: `maskLen >= (h - 1) * stride + w` and `0 <= mY0 + r < h`, `0 <= mX0 + c < w`.
-					let cov = unsafe { maskPtr[mBase + c] } as I64
-					if cov > 0 {
-						let effAlpha = Div255Fast(baseA * cov)
-						if effAlpha >= 255 {
-							// SAFETY: `dBase + c` lies inside clipped destination bounds.
-							unsafe {
-								dstPtr[dBase + c] = color
-							}
-						} else if effAlpha > 0 {
-							let src = Rgba(cr, cg, cb, effAlpha)
-							// SAFETY: `dBase + c` lies inside clipped destination bounds.
-							let dst = unsafe { dstPtr[dBase + c] }
-							// SAFETY: same validated destination index.
-							unsafe {
-								dstPtr[dBase + c] = AlphaBlendRgba(dst, src)
-							}
-						}
-					}
-					c += 1
+				// SAFETY: `dstArea` and `mask` spans are validated and clamped to bounds.
+				unsafe {
+					BlitAlphaMaskSpanPtrSimd(dstPtr + dBase, maskPtr + mBase, dstArea.w, color)
 				}
 				r += 1
 			}

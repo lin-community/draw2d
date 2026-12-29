@@ -327,36 +327,19 @@ def SurfaceRgba {
 			return
 		}
 		let ptr = self.buf.AsPtr()
-		let saI = sa as I64
-		let invSa = 255 - saI
-		let sr = RgbaToR(src) as I64
-		let sg = RgbaToG(src) as I64
-		let sb = RgbaToB(src) as I64
-		let sRBsa = ((sr << 16) | sb) * saI
-		let sgSa = sg * saI
-		let x1 = area.x + area.w
+		if area.w == self.stride {
+			// SAFETY: `area` is clamped to `self.clip` and full stride allows contiguous SIMD blend.
+			unsafe {
+				BlendConstSpanPtrSimd(ptr + area.y * self.stride, area.w * area.h, src)
+			}
+			return
+		}
 		let y1 = area.y + area.h
 		var row = area.y
 		for row < y1 {
-			let base = row * self.stride
-			var col = area.x
-			for col < x1 {
-				let idx = base + col
-				// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
-				let dst = unsafe { ptr[idx] }
-				let da = RgbaToA(dst) as I64
-				let outPx = if da >= 255 {
-					AlphaBlendRgbaPreOverOpaque(dst, sRBsa, sgSa, invSa)
-				} else if da <= 0 {
-					src
-				} else {
-					AlphaBlendRgba(dst, src)
-				}
-				// SAFETY: same validated index `idx`.
-				unsafe {
-					ptr[idx] = outPx
-				}
-				col += 1
+			// SAFETY: `area` is intersected with `self.clip` which lies inside surface bounds.
+			unsafe {
+				BlendConstSpanPtrSimd(ptr + (row * self.stride + area.x), area.w, src)
 			}
 			row += 1
 		}

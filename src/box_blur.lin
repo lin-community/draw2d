@@ -1,0 +1,160 @@
+//! `@NoGC` O(1)-per-pixel separable box blur using packed 64-bit `RB`/`GA` sliding-window sums
+//! and division-free fixed-point reciprocal scaling (100% `--bare` / `@NoGC` compatible).
+@file:NoGC
+
+@Inline
+fun PackRB64(px: U32) -> I64 {
+	((((px >> 24u32) & 0xFFu32) as I64) << 32) | (((px >> 8u32) & 0xFFu32) as I64)
+}
+
+@Inline
+fun PackGA64(px: U32) -> I64 {
+	((((px >> 16u32) & 0xFFu32) as I64) << 32) | ((px & 0xFFu32) as I64)
+}
+
+@Inline
+fun BlurOutPixel(sumRB: I64, sumGA: I64, recip: I64) -> U32 {
+	let rSum = sumRB >> 32
+	let bSum = sumRB & 0xFFFFFFFF
+	let gSum = sumGA >> 32
+	let aSum = sumGA & 0xFFFFFFFF
+	let r = ((rSum * recip + 32768) >> 16) as U32
+	let g = ((gSum * recip + 32768) >> 16) as U32
+	let b = ((bSum * recip + 32768) >> 16) as U32
+	let a = ((aSum * recip + 32768) >> 16) as U32
+	((r & 0xFFu32) << 24u32) | ((g & 0xFFu32) << 16u32) | ((b & 0xFFu32) << 8u32) | (a & 0xFFu32)
+}
+
+@Inline
+fun BlurOutPixelExact(sumRB: I64, sumGA: I64, win: I64) -> U32 {
+	let half = win >> 1
+	let r = (((sumRB >> 32) + half) / win) as U32
+	let b = (((sumRB & 0xFFFFFFFF) + half) / win) as U32
+	let g = (((sumGA >> 32) + half) / win) as U32
+	let a = (((sumGA & 0xFFFFFFFF) + half) / win) as U32
+	((r & 0xFFu32) << 24u32) | ((g & 0xFFu32) << 16u32) | ((b & 0xFFu32) << 8u32) | (a & 0xFFu32)
+}
+
+def SurfaceRgba {
+	/// Applies an in-place separable box blur of `radius` pixels across the entire clipped surface.
+	/// Requires caller-provided `scratch` of at least `clip.w * clip.h` `U32` elements (`@NoGC`, 0 allocations).
+	@NoGC
+	pub fun BoxBlur(var self, radius: I64, var scratch: MutSlice[U32]) {
+		self.BoxBlurRect(self.clip.x, self.clip.y, self.clip.w, self.clip.h, radius, var scratch)
+	}
+
+	/// Applies an in-place separable box blur of `radius` pixels to `[x, x + w) x [y, y + h)` clipped
+	/// to `self.clip`, using caller-provided `scratch` (`scratch.Len() >= area.w * area.h`, `@NoGC`).
+	@NoGC
+	pub fun BoxBlurRect(var self, x: I64, y: I64, w: I64, h: I64, radius: I64, var scratch: MutSlice[U32]) {
+		if radius <= 0 || w <= 0 || h <= 0 || self.clip.IsEmpty() {
+			return
+		}
+		let area = self.clip.Intersect(ClipRect.New(x, y, w, h))
+		if area.IsEmpty() {
+			return
+		}
+		let aw = area.w
+		let ah = area.h
+		if scratch.Len() < aw * ah {
+			return
+		}
+		let rad = if radius > 1024 { 1024 } else { radius }
+		let win = rad * 2 + 1
+		let recip16 = ((1 << 16) + win - 1) / win
+		let useRecip = win <= 127
+
+		let dstPtr = self.buf.AsPtr()
+		let tmpPtr = scratch.AsPtr()
+
+		// Pass 1: Horizontal O(1)-per-pixel sliding-window blur (`dstPtr` -> `tmpPtr`)
+		var ry: I64 = 0
+		for ry < ah {
+			let dRow = (area.y + ry) * self.stride + area.x
+			let tRow = ry * aw
+			// SAFETY: `dRow + 0` is inside validated `area`.
+			let firstPx = unsafe { dstPtr[dRow] }
+			var sumRB = PackRB64(firstPx) * (rad + 1)
+			var sumGA = PackGA64(firstPx) * (rad + 1)
+			var k: I64 = 1
+			for k <= rad {
+				let sx = if k < aw { k } else { aw - 1 }
+				// SAFETY: `0 <= sx < aw`, inside validated `area`.
+				let px = unsafe { dstPtr[dRow + sx] }
+				sumRB += PackRB64(px)
+				sumGA += PackGA64(px)
+				k += 1
+			}
+			var rx: I64 = 0
+			for rx < aw {
+				let outPx = if useRecip {
+					BlurOutPixel(sumRB, sumGA, recip16)
+				} else {
+					BlurOutPixelExact(sumRB, sumGA, win)
+				}
+				// SAFETY: `tRow + rx < aw * ah <= scratch.Len()`.
+				unsafe {
+					tmpPtr[tRow + rx] = outPx
+				}
+				let addX = if rx + rad + 1 < aw {
+					rx + rad + 1
+				} else {
+					aw - 1
+				}
+				let subX = if rx - rad > 0 { rx - rad } else { 0 }
+				// SAFETY: both `addX` and `subX` are clamped to `[0, aw - 1]`.
+				let addPx = unsafe { dstPtr[dRow + addX] }
+				// SAFETY: same clamped bounds.
+				let subPx = unsafe { dstPtr[dRow + subX] }
+				sumRB = sumRB + PackRB64(addPx) - PackRB64(subPx)
+				sumGA = sumGA + PackGA64(addPx) - PackGA64(subPx)
+				rx += 1
+			}
+			ry += 1
+		}
+
+		// Pass 2: Vertical O(1)-per-pixel sliding-window blur (`tmpPtr` -> `dstPtr`)
+		var rx: I64 = 0
+		for rx < aw {
+			// SAFETY: `rx < aw <= scratch.Len()`.
+			let firstPx = unsafe { tmpPtr[rx] }
+			var sumRB = PackRB64(firstPx) * (rad + 1)
+			var sumGA = PackGA64(firstPx) * (rad + 1)
+			var k: I64 = 1
+			for k <= rad {
+				let sy = if k < ah { k } else { ah - 1 }
+				// SAFETY: `sy * aw + rx < aw * ah <= scratch.Len()`.
+				let px = unsafe { tmpPtr[sy * aw + rx] }
+				sumRB += PackRB64(px)
+				sumGA += PackGA64(px)
+				k += 1
+			}
+			var cy: I64 = 0
+			for cy < ah {
+				let outPx = if useRecip {
+					BlurOutPixel(sumRB, sumGA, recip16)
+				} else {
+					BlurOutPixelExact(sumRB, sumGA, win)
+				}
+				// SAFETY: `(area.x + rx, area.y + cy)` lies inside validated `area`.
+				unsafe {
+					dstPtr[(area.y + cy) * self.stride + (area.x + rx)] = outPx
+				}
+				let addY = if cy + rad + 1 < ah {
+					cy + rad + 1
+				} else {
+					ah - 1
+				}
+				let subY = if cy - rad > 0 { cy - rad } else { 0 }
+				// SAFETY: `addY` and `subY` are clamped to `[0, ah - 1]`.
+				let addPx = unsafe { tmpPtr[addY * aw + rx] }
+				// SAFETY: same clamped bounds.
+				let subPx = unsafe { tmpPtr[subY * aw + rx] }
+				sumRB = sumRB + PackRB64(addPx) - PackRB64(subPx)
+				sumGA = sumGA + PackGA64(addPx) - PackGA64(subPx)
+				cy += 1
+			}
+			rx += 1
+		}
+	}
+}

@@ -10,6 +10,17 @@ unsafe fun FillPat16Ptr(dstPtr: *U8, byteLen: I64, patPtr: *U8) {
 	if byteLen >= 16 {
 		// SAFETY: `patPtr` holds 16 readable bytes; uses `Load` to avoid ARM64 `U8x16_New` gap.
 		let vec = unsafe { simd.U8x16.Load(patPtr) }
+		let end64 = byteLen - 64
+		for i <= end64 {
+			// SAFETY: `0 <= i <= byteLen - 64`, within caller-validated `byteLen` bytes.
+			unsafe {
+				vec.Store(dstPtr + i)
+				vec.Store(dstPtr + i + 16)
+				vec.Store(dstPtr + i + 32)
+				vec.Store(dstPtr + i + 48)
+			}
+			i += 64
+		}
 		let end16 = byteLen - 16
 		for i <= end16 {
 			// SAFETY: `0 <= i <= byteLen - 16`, within caller-validated `byteLen` bytes.
@@ -72,6 +83,23 @@ unsafe fun CopyBytesPtrSimd(dstPtr: *U8, srcPtr: *U8, byteLen: I64) {
 		return
 	}
 	var i = 0
+	if byteLen >= 64 {
+		let end64 = byteLen - 64
+		for i <= end64 {
+			// SAFETY: `0 <= i <= byteLen - 64`, within caller-validated non-overlapping byte ranges.
+			unsafe {
+				let v0 = simd.U8x16.Load(srcPtr + i)
+				let v1 = simd.U8x16.Load(srcPtr + i + 16)
+				let v2 = simd.U8x16.Load(srcPtr + i + 32)
+				let v3 = simd.U8x16.Load(srcPtr + i + 48)
+				v0.Store(dstPtr + i)
+				v1.Store(dstPtr + i + 16)
+				v2.Store(dstPtr + i + 32)
+				v3.Store(dstPtr + i + 48)
+			}
+			i += 64
+		}
+	}
 	if byteLen >= 16 {
 		let end16 = byteLen - 16
 		for i <= end16 {

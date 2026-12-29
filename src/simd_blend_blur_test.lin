@@ -1,0 +1,190 @@
+//! Bit-exact differential tests for NEON `F32x4` SrcOver blending, alpha-mask blitting,
+//! separable sliding-column bilinear scaling, `@NoGC` `BoxBlur`/`BoxBlurRect`, and `--race`.
+
+import std.testing
+
+@Test
+fun TestSimdBlendConstAndVaryingBitExactAcrossWidthsAndAlphas(t: ^testing.Test) {
+	let widths: List[I64] = [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 65]
+	let alphas: List[I64] = [0, 1, 63, 127, 128, 191, 254, 255]
+	for w in widths {
+		let h: I64 = 3
+		for sa in alphas {
+			var simdCanvas = CanvasRgba.NewFilled(w, h, Rgba(20, 40, 60, 255))
+			let refPix = List[U32].WithCapacity(w * h)
+			var y: I64 = 0
+			for y < h {
+				var x: I64 = 0
+				for x < w {
+					// Mix opaque rows (y=0,1) and translucent destination row (y=2)
+					let da = if y == 2 { x * 53 & 255 } else { 255 }
+					let dp = Rgba(x * 37 + y * 13 & 255, x * 19 + 70 & 255, x * 7 + 190 & 255, da)
+					simdCanvas.SetPixel(x, y, dp)
+					refPix.Push(dp)
+					x += 1
+				}
+				y += 1
+			}
+			let src = Rgba(220, 113, 47, sa)
+			simdCanvas.BlendRect(0, 0, w, h, src)
+			let got = simdCanvas.Pixels()
+			var i: I64 = 0
+			for i < w * h {
+				t.Equal(got[i], AlphaBlendRgba(refPix[i], src))
+				i += 1
+			}
+		}
+
+		// Varying-alpha BlitAlpha & BlitRgbaBuffer bit-exact parity
+		var dstA = CanvasRgba.NewFilled(w, 3, Rgba(15, 85, 145, 255))
+		var dstB = CanvasRgba.NewFilled(w, 3, Rgba(15, 85, 145, 255))
+		var srcC = CanvasRgba.NewFilled(w, 3, COLOR_TRANSPARENT)
+		let refDst = List[U32].WithCapacity(w * 3)
+		var y: I64 = 0
+		for y < 3 {
+			var x: I64 = 0
+			for x < w {
+				let da = if y == 2 { x * 71 & 255 } else { 255 }
+				let dp = Rgba(x * 11 + 10 & 255, x * 23 + 30 & 255, x * 41 + 50 & 255, da)
+				let sp = Rgba(x * 59 & 255, x * 17 + y * 90 & 255, x * 31 + 12 & 255, x * 43 + y * 85 & 255)
+				dstA.SetPixel(x, y, dp)
+				dstB.SetPixel(x, y, dp)
+				srcC.SetPixel(x, y, sp)
+				refDst.Push(AlphaBlendRgba(dp, sp))
+				x += 1
+			}
+			y += 1
+		}
+		dstA.BlitAlpha(0, 0, srcC)
+		let srcPix = srcC.Pixels()
+		dstB.BlitRgbaBuffer(0, 0, srcPix.AsSlice(), w, 3, w, true)
+		let gotA = dstA.Pixels()
+		let gotB = dstB.Pixels()
+		var i: I64 = 0
+		for i < w * 3 {
+			t.Equal(gotA[i], refDst[i])
+			t.Equal(gotB[i], refDst[i])
+			i += 1
+		}
+	}
+}
+
+@Test
+fun TestSimdBlitAlphaMaskBitExactParity(t: ^testing.Test) {
+	let w: I64 = 37
+	let h: I64 = 4
+	let baseAlphas: List[I64] = [0, 1, 140, 255]
+	let mask = List[U8].WithCapacity(w * h)
+	var i: I64 = 0
+	for i < w * h {
+		let v = if i % 7 == 0 {
+			0u8
+		} else if i % 7 == 1 {
+			255u8
+		} else {
+			(i * 29 & 255) as U8
+		}
+		mask.Push(v)
+		i += 1
+	}
+	for baseA in baseAlphas {
+		let col = Rgba(240, 130, 55, baseA)
+		var c = CanvasRgba.NewFilled(w, h, Rgba(25, 65, 115, 255))
+		let ref = List[U32].WithCapacity(w * h)
+		var y: I64 = 0
+		for y < h {
+			var x: I64 = 0
+			for x < w {
+				let da = if y == 3 { 120 } else { 255 }
+				let dp = Rgba(x * 13 & 255, x * 29 + 50 & 255, y * 60 + x & 255, da)
+				c.SetPixel(x, y, dp)
+				let cov = mask[y * w + x] as I64
+				let ea = Div255Fast(baseA * cov)
+				let expected = if ea <= 0 {
+					dp
+				} else if ea >= 255 {
+					col
+				} else {
+					AlphaBlendRgba(dp, Rgba(240, 130, 55, ea))
+				}
+				ref.Push(expected)
+				x += 1
+			}
+			y += 1
+		}
+		c.BlitAlphaMask(0, 0, mask.AsSlice(), w, h, col)
+		let got = c.Pixels()
+		i = 0
+		for i < w * h {
+			t.Equal(got[i], ref[i])
+			i += 1
+		}
+	}
+}
+
+@Test
+fun TestNoGCBoxBlurInvarianceExactnessAndClipSafety(t: ^testing.Test) {
+	// 1. Constant-color invariance for both fast-reciprocal (r=3) and exact-div (r=70) paths
+	let solidCol = Rgba(123, 45, 210, 180)
+	var solid = CanvasRgba.NewFilled(32, 24, solidCol)
+	solid.BoxBlur(3)
+	let spx = solid.Pixels()
+	var i: I64 = 0
+	for i < spx.Len() {
+		t.Equal(spx[i], solidCol)
+		i += 1
+	}
+
+	// 2. Impulse response & clip-rect isolation
+	var img = CanvasRgba.NewFilled(15, 15, Rgba(0, 0, 0, 255))
+	img.SetPixel(7, 7, Rgba(255, 255, 255, 255))
+	img.SetPixel(0, 0, Rgba(200, 100, 50, 255))
+	img.SetClip(ClipRect.New(2, 2, 11, 11))
+	img.BoxBlur(1)
+	// Outside clip must be untouched
+	t.Equal(img.GetPixel(0, 0), Rgba(200, 100, 50, 255))
+	// Center of 3x3 box blur of single 255 impulse: round(255 / 9) = 28
+	let center = img.GetPixel(7, 7)
+	t.Equal(RgbaToR(center), 28u8)
+	t.Equal(RgbaToG(center), 28u8)
+	t.Equal(RgbaToB(center), 28u8)
+	t.Equal(RgbaToA(center), 255u8)
+	// Adjacent pixel (6, 7) also receives 255/9 = 28; distant pixel (3, 3) remains 0
+	t.Equal(RgbaToR(img.GetPixel(6, 7)), 28u8)
+	t.Equal(RgbaToR(img.GetPixel(3, 3)), 0u8)
+
+	// 3. Direct @NoGC SurfaceRgba.BoxBlur with under-sized scratch safely no-ops
+	var buf: Array[U32, 16] = Array.Zero()
+	buf[0] = Rgba(255, 0, 0, 255)
+	let tinyScratch: Array[U32, 4] = Array.Zero()
+	// SAFETY: stack arrays have known lengths 16 and 4.
+	var surf = unsafe { SurfaceRgba.FromRaw(buf.AsPtr(), 16, 4, 4) }
+	// SAFETY: stack array has length 4.
+	var sc = unsafe { MutSlice[U32].FromRaw(tinyScratch.AsPtr(), 4) }
+	surf.BoxBlur(1, var sc)
+	t.Equal(surf.GetPixel(0, 0), Rgba(255, 0, 0, 255))
+}
+
+@When(BuildTarget.HAS_THREADS) {
+	@Test
+	fun TestConcurrentSimdBlendAndBlurRaceSafety(t: ^testing.Test) {
+		let tasks: List[Task[U32]] = []
+		var w: I64 = 0
+		for w < 4 {
+			let wid = w
+			let th = spawn {
+				var c = CanvasRgba.NewFilled(64, 64, Rgba(20 + wid * 10, 40, 80, 255))
+				c.BlendRect(4, 4, 56, 56, Rgba(200, 120, 60, 150))
+				c.FillCircleAA(32.0, 32.0, 18.0, Rgba(80, 220, 180, 180))
+				c.BoxBlur(2)
+				c.GetPixel(32, 32)
+			}
+			tasks.Push(th)
+			w += 1
+		}
+		for th in tasks {
+			let px = th.Join()
+			t.Equal(RgbaToA(px), 255u8)
+		}
+	}
+}

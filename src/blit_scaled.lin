@@ -152,6 +152,15 @@ def SurfaceRgba {
 				return
 			}
 
+			if !mayAlias && copyW == self.stride && copyW == srcStride {
+				let dStart = dstArea.y * self.stride + dstArea.x
+				let sStart = sY0 * srcStride + sX0
+				// SAFETY: `dst` and `src` are non-overlapping and clamped to validated bounds.
+				unsafe {
+					BlitAlphaSpanPtrSimd(dstPtr + dStart, srcPtr + sStart, copyW * copyH)
+				}
+				return
+			}
 			let revY = mayAlias && dFirstAddr > sFirstAddr
 			var r = 0
 			for r < copyH {
@@ -163,7 +172,13 @@ def SurfaceRgba {
 				let revX = mayAlias &&
 					RangesOverlap(rowDAddr, (copyW * 4) as USize, rowSAddr, (copyW * 4) as USize) &&
 					rowDAddr > rowSAddr
-				if !revX {
+				if !revX &&
+						(!mayAlias || !RangesOverlap(rowDAddr, (copyW * 4) as USize, rowSAddr, (copyW * 4) as USize)) {
+					// SAFETY: non-overlapping row ranges clamped to validated bounds.
+					unsafe {
+						BlitAlphaSpanPtrSimd(dstPtr + dBase, srcPtr + sBase, copyW)
+					}
+				} else if !revX {
 					var lastSp: U32 = 0u32
 					var lastSa: I64 = 0
 					var lastSRBsa: I64 = 0
@@ -414,7 +429,6 @@ def SurfaceRgba {
 					y1 = y0 + 1
 					wy = ((fy16 & 0xffff) + 128) >> 8
 				}
-				let iy = 256 - wy
 				let y0Base = y0 * src.stride
 				let y1Base = y1 * src.stride
 				let dBase = dy * self.stride
@@ -429,62 +443,19 @@ def SurfaceRgba {
 					fx16 += stepX
 					dx += 1
 				}
-				// Interior (0 <= fx16 < maxFx): hoist row pointers and reuse 2x2 neighborhood when x0 repeats.
-				var lastX0: I64 = -1
-				var p00 = 0u32
-				var p10 = 0u32
-				var p01 = 0u32
-				var p11 = 0u32
-				var allOpaque = false
-				var rb00: I64 = 0
-				var rb10: I64 = 0
-				var rb01: I64 = 0
-				var rb11: I64 = 0
-				var g00: I64 = 0
-				var g10: I64 = 0
-				var g01: I64 = 0
-				var g11: I64 = 0
+				// Interior (0 <= fx16 < maxFx): 4-pixel-wide SIMD `I32x4` fast path + scalar tail.
+				// SAFETY: `dstPtr[dBase + dx..dBase + dstEndX]` and `srcPtr[y0Base/y1Base + x0..x0+1]` are in validated bounds.
+				let adv = unsafe {
+					BilinearInteriorRowSimd(dstPtr, srcPtr, dBase, y0Base, y1Base, dx, dstEndX, fx16, stepX, maxFx, wy)
+				}
+				dx = adv.0
+				fx16 = adv.1
 				for dx < dstEndX && fx16 < maxFx {
 					let x0 = fx16 >> 16
 					let wx = ((fx16 & 0xffff) + 128) >> 8
-					if x0 != lastX0 {
-						lastX0 = x0
-						// SAFETY: `0 <= x0 < sw - 1`, so `x0` and `x0 + 1` are inside `src` bounds.
-						unsafe {
-							p00 = srcPtr[y0Base + x0]
-							p10 = srcPtr[y0Base + x0 + 1]
-							p01 = srcPtr[y1Base + x0]
-							p11 = srcPtr[y1Base + x0 + 1]
-						}
-						allOpaque = (p00 & p10 & p01 & p11 & 0xffu32) == 0xffu32
-						if allOpaque {
-							rb00 = (((p00 >> 24u32) as I64) << 32) | (((p00 >> 8u32) & 0xffu32) as I64)
-							rb10 = (((p10 >> 24u32) as I64) << 32) | (((p10 >> 8u32) & 0xffu32) as I64)
-							rb01 = (((p01 >> 24u32) as I64) << 32) | (((p01 >> 8u32) & 0xffu32) as I64)
-							rb11 = (((p11 >> 24u32) as I64) << 32) | (((p11 >> 8u32) & 0xffu32) as I64)
-							g00 = ((p00 >> 16u32) & 0xffu32) as I64
-							g10 = ((p10 >> 16u32) & 0xffu32) as I64
-							g01 = ((p01 >> 16u32) & 0xffu32) as I64
-							g11 = ((p11 >> 16u32) & 0xffu32) as I64
-						}
-					}
-					let px = if allOpaque {
-						let ix = 256 - wx
-						let w00 = ix * iy
-						let w10 = wx * iy
-						let w01 = ix * wy
-						let w11 = wx * wy
-						let rbSum = rb00 * w00 + rb10 * w10 + rb01 * w01 + rb11 * w11 + ((32768 as I64) << 32) + 32768
-						let r = ((rbSum >> 48) & 0xff) as U32
-						let b = ((rbSum >> 16) & 0xff) as U32
-						let g = (g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11 + 32768) >> 16
-						(r << 24u32) | ((g as U32) << 16u32) | (b << 8u32) | 0xffu32
-					} else {
-						BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
-					}
-					// SAFETY: `(dx, dy)` lies inside `dstArea` clipped to surface bounds.
+					// SAFETY: `(dx, dy)` lies inside `dstArea` and `0 <= x0 < sw - 1`.
 					unsafe {
-						dstPtr[dBase + dx] = px
+						dstPtr[dBase + dx] = BilinearSampleRgbaBases(srcPtr, y0Base, y1Base, x0, x0 + 1, wx, wy)
 					}
 					fx16 += stepX
 					dx += 1
