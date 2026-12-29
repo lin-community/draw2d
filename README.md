@@ -1,5 +1,7 @@
 # draw2d
 
+English | [简体中文](README.zh-CN.md)
+
 Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `RGBA8888` / `Mono1`), rectangle clipping, built-in 5x7 ASCII bitmap font renderer, and hosted `Canvas` + Netpbm PPM exporters for the [Lin](https://github.com/linlang-dev/lin) programming language.
 
 ## Features
@@ -29,7 +31,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.2.2"
+"lin-community/draw2d" = "None0.2.3"
 ```
 
 ```bash

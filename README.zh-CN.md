@@ -1,5 +1,7 @@
 # draw2d
 
+[English](README.md) | 简体中文
+
 面向 [Lin](https://github.com/linlang-dev/lin) 编程语言的零依赖 2D 软件帧缓冲库，提供 `@NoGC` 光栅图元（`RGB565` / `RGBA8888` / `Mono1`）、矩形裁剪、内置 5x7 ASCII 位图字体渲染器以及宿主侧 `Canvas` 与 Netpbm PPM 导出工具。
 
 ## 功能特性
