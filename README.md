@@ -33,7 +33,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.3.0"
+"lin-community/draw2d" = "0.3.2"
 ```
 
 ```bash
@@ -52,7 +52,7 @@ pub fun Main() -> I64 {
 	canvas.FillRoundedRect(6, 6, 108, 52, 6, draw2d.Rgb(30, 41, 59))
 	canvas.DrawRoundedRect(6, 6, 108, 52, 6, draw2d.COLOR_CYAN)
 	canvas.FillCircle(26, 32, 12, draw2d.COLOR_GREEN)
-	canvas.DrawText(46, 22, "draw2d\nv0.2.2", draw2d.COLOR_WHITE, 1)
+	canvas.DrawText(46, 22, "draw2d\nv0.3.2", draw2d.COLOR_WHITE, 1)
 
 	let ppm = canvas.ToPpmP3()
 	Println("Rendered PPM length: " + ppm.Len().ToString())
@@ -87,20 +87,22 @@ See [examples/pocket_ui.lin](examples/pocket_ui.lin) for a full 480×800 handhel
 - **Use `BlitAlphaMask` with `lin-community/font`**: For crisp CJK and vector typography, rasterize 4×4 supersampled grayscale glyph masks with `lin-community/font` and blend them onto `SurfaceRgba` / `CanvasRgba` via `BlitAlphaMask` or `BlitAlphaMaskStride`. Reserve the built-in 5×7 font for bare-metal OLEDs and tiny debug HUDs.
 - **Enable HiDPI / DPI-Aware windows on Windows & macOS**: When presenting a `draw2d` software framebuffer through SDL3/desktop backends, enable Windows DPI-Awareness and pass `SDL_WINDOW_HIGH_PIXEL_DENSITY` so Windows does not bitmap-blur the rendered UI. Scale sharp retro pixel screens with `BlitScaledNearest` and smooth artwork/avatars with `BlitScaledBilinear`.
 
-## Performance Benchmarks (Apple M6, `Lin 0.22.0-rc.1 --opt speed`)
+## Performance Benchmarks (`aarch64-macos`, `Lin 0.22.0 --opt speed`, `v0.3.2`)
 
-Measured back-to-back on Apple M6 (`aarch64-macos`, `Lin 0.22.0-rc.1 --opt speed`, 100% `@NoGC`, 0-mismatch bit-exact output):
+Measured with `lin bench --opt speed --time 100ms --samples 3 .` on `aarch64-macos` (`Lin 0.22.0`, 100% `@NoGC`, `0 B/op`, `0 allocs/op`, 0-mismatch bit-exact output):
 
-| Workload | `v0.2.4` (before) | `v0.3.0` (after) | Throughput (`v0.3.0`) | Speedup |
-| :--- | ---: | ---: | ---: | ---: |
-| `BlitAlpha 256×256` (varying alpha) | `1080.7 µs` | `86.9 µs` | `3.02 GB/s` | **12.4×** |
-| `BlitAlphaMask 256×256` (8-bit glyph mask) | `1342.4 µs` | `123.6 µs` | `2.12 GB/s` | **10.9×** |
-| `FillCircleAA r=120` (alpha=160) | `671.4 µs` | `94.8 µs` | - | **7.1×** |
-| `BlitRgbaBuffer Alpha 256×256` (varying) | `383.5 µs` | `87.5 µs` | `3.00 GB/s` | **4.4×** |
-| `BlendRect 512×512` (constant SrcOver) | `757.2 µs` | `241.2 µs` | `4.35 GB/s` | **3.14×** |
-| `FillRect 512×512` (64B unrolled `U8x16`) | `28.58 µs` | `14.34 µs` | `73.1 GB/s` | **2.0×** |
-| `BlitScaledBilinear 256→512` | `3887.3 µs` | `2114.9 µs` | `0.50 GB/s` | **1.84×** |
-| `DrawLineAA 64× diag 800×600` | `10093.6 µs` | `9381.9 µs` | - | **1.08×** |
+| Benchmark | Median (`v0.3.2`) | Throughput | Allocations |
+| :--- | ---: | ---: | ---: |
+| `BenchFillRectRgba512` (512×512 solid fill) | `8.5 µs` | `115.52 GB/s` | `0 B/op` |
+| `BenchClearRgba800x480` (800×480 clear) | `14.3 µs` | `100.31 GB/s` | `0 B/op` |
+| `BenchBlitOpaque256` (256×256 opaque blit) | `5.1 µs` | `47.71 GB/s` | `0 B/op` |
+| `BenchPpmP6ExportReuse` (PPM P6 export) | `8.4 µs` | `1.37 GB/s` | `0 B/op` |
+| `BenchPathStrokeRgba` (path stroke) | `11.9 µs` | - | `0 B/op` |
+| `BenchBlitRgbaBufferAlpha256` (256×256 alpha blit) | `115.4 µs` | `2.12 GB/s` | `0 B/op` |
+| `BenchBlendRectAlpha512` (512×512 constant SrcOver) | `307.2 µs` | `3.18 GB/s` | `0 B/op` |
+| `BenchPocketUiFrame480x800` (full 480×800 UI frame) | `967.8 µs` | - | `0 B/op` |
+| `BenchBlitScaledBilinear256to512` (256→512 bilinear) | `2.7 ms` | `375.8 MB/s` | `0 B/op` |
+| `BenchDrawLineAADiagonal800` (64× diag 800×600) | `10.5 ms` | - | `0 B/op` |
 
 ## Known Limitations
 

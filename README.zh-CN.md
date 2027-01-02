@@ -31,7 +31,12 @@
 
 ## 安装
 
-使用 Lin 包管理器添加依赖并拉取：
+在 `lin.toml` 中声明依赖或使用 Lin 包管理器拉取：
+
+```toml
+[dependencies]
+"lin-community/draw2d" = "0.3.2"
+```
 
 ```bash
 lin add lin-community/draw2d
@@ -85,20 +90,22 @@ pub fun RenderOledFrame() -> U8 {
 - **搭配 `lin-community/font` 使用 `BlitAlphaMask`**：渲染中文或矢量抗锯齿文字时，使用 `lin-community/font` 生成 4×4 超采样灰度字形掩码，再通过 `BlitAlphaMask` / `BlitAlphaMaskStride` 合成至 `SurfaceRgba` 或 `CanvasRgba`；内置 5×7 点阵仅推荐用于裸机 OLED 或极简调试 HUD。
 - **Windows / 桌面窗口开启 HiDPI / DPI-Aware**：在 Windows 桌面后端展示 `draw2d` 软件帧缓冲时，请务必开启 Windows DPI-Aware（如 SDL3 的 `SDL_WINDOW_HIGH_PIXEL_DENSITY`），防止系统位图拉伸导致文字和线条发糊。复古像素游戏画面使用 `BlitScaledNearest` 做整数倍锐利放大，头像或背景使用 `BlitScaledBilinear` 平滑缩放。
 
-## 性能基准（Apple M6，`Lin 0.22.0-rc.1 --opt speed`）
+## 性能基准（`aarch64-macos`，`Lin 0.22.0 --opt speed`，`v0.3.2`）
 
-于 Apple M6（`aarch64-macos`，`Lin 0.22.0-rc.1 --opt speed`，100% `@NoGC`，输出与标量零误差比特一致）同机前后对比实测：
+于 `aarch64-macos` 上使用 `lin bench --opt speed --time 100ms --samples 3 .` 实测（`Lin 0.22.0`，100% `@NoGC`，`0 B/op`，`0 allocs/op`，输出与标量零误差比特一致）：
 
-| 测试项 | `v0.2.4`（优化前） | `v0.3.0`（优化后） | 吞吐（`v0.3.0`） | 加速比 |
-| :--- | ---: | ---: | ---: | ---: |
-| `BlitAlpha 256×256`（逐像素变 Alpha） | `1080.7 µs` | `86.9 µs` | `3.02 GB/s` | **12.4×** |
-| `BlitAlphaMask 256×256`（8 位字形掩码） | `1342.4 µs` | `123.6 µs` | `2.12 GB/s` | **10.9×** |
-| `FillCircleAA r=120`（alpha=160） | `671.4 µs` | `94.8 µs` | - | **7.1×** |
-| `BlitRgbaBuffer Alpha 256×256`（变 Alpha） | `383.5 µs` | `87.5 µs` | `3.00 GB/s` | **4.4×** |
-| `BlendRect 512×512`（常量 SrcOver） | `757.2 µs` | `241.2 µs` | `4.35 GB/s` | **3.14×** |
-| `FillRect 512×512`（64B 展开 `U8x16`） | `28.58 µs` | `14.34 µs` | `73.1 GB/s` | **2.0×** |
-| `BlitScaledBilinear 256→512` | `3887.3 µs` | `2114.9 µs` | `0.50 GB/s` | **1.84×** |
-| `DrawLineAA 64× 对角线 800×600` | `10093.6 µs` | `9381.9 µs` | - | **1.08×** |
+| 基准项 | 中位数（`v0.3.2`） | 吞吐 | 内存分配 |
+| :--- | ---: | ---: | ---: |
+| `BenchFillRectRgba512`（512×512 实心填充） | `8.5 µs` | `115.52 GB/s` | `0 B/op` |
+| `BenchClearRgba800x480`（800×480 清屏） | `14.3 µs` | `100.31 GB/s` | `0 B/op` |
+| `BenchBlitOpaque256`（256×256 不透明 Blit） | `5.1 µs` | `47.71 GB/s` | `0 B/op` |
+| `BenchPpmP6ExportReuse`（PPM P6 导出） | `8.4 µs` | `1.37 GB/s` | `0 B/op` |
+| `BenchPathStrokeRgba`（路径描边） | `11.9 µs` | - | `0 B/op` |
+| `BenchBlitRgbaBufferAlpha256`（256×256 变 Alpha） | `115.4 µs` | `2.12 GB/s` | `0 B/op` |
+| `BenchBlendRectAlpha512`（512×512 常量 SrcOver） | `307.2 µs` | `3.18 GB/s` | `0 B/op` |
+| `BenchPocketUiFrame480x800`（完整 480×800 掌机界面帧） | `967.8 µs` | - | `0 B/op` |
+| `BenchBlitScaledBilinear256to512`（256→512 双线性缩放） | `2.7 ms` | `375.8 MB/s` | `0 B/op` |
+| `BenchDrawLineAADiagonal800`（64× 对角线 800×600） | `10.5 ms` | - | `0 B/op` |
 
 ## 已知限制
 
