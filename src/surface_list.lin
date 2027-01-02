@@ -1,0 +1,126 @@
+// --- Safe Hosted `List`-Backed Surface Constructors & Scoped Pinning Helpers ---
+@file:When(BuildTarget.HAS_GC)
+
+const MAX_ALLOC_RGBA_PIXELS: I64 = 67_108_864
+
+/// Safely allocates and SIMD-fills a `List[U32]` with `width * height` RGBA8888 pixels set to `fill`.
+/// Returns an empty list when `width <= 0`, `height <= 0`, or `width * height` exceeds safe bounds (`67_108_864` pixels).
+pub fun AllocRgbaList(width: I64, height: I64, fill: U32) -> List[U32] {
+	if width <= 0 || height <= 0 || width > MAX_ALLOC_RGBA_PIXELS / height {
+		return List[U32].WithCapacity(0)
+	}
+	let total = width * height
+	var px: List[U32] = List[U32].WithCapacity(total)
+	FillRgbaPixels(var px, fill, total)
+	px
+}
+
+/// Safely pins `pixels` and invokes `f` with a bounds-validated `SurfaceRgba` (`stride == width`).
+/// Eliminates caller-side `fixed` + `unsafe { SurfaceRgba.FromRaw(...) }` boilerplate.
+pub fun WithSurfaceRgba[R](pixels: List[U32], width: I64, height: I64, f: (var SurfaceRgba) -> R) -> R {
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` for the synchronous duration of `f`; `SurfaceRgba.New`
+		// clamps `validH` against `pixels.Len()`, guaranteeing all draws stay strictly in-bounds.
+		var surf = unsafe {
+			SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		f(var surf)
+	}
+}
+
+/// Safely pins `pixels`, sets `clip`, and invokes `f` with a bounds-validated `SurfaceRgba`.
+pub fun WithSurfaceRgbaClipped[R](
+	pixels: List[U32],
+	width: I64,
+	height: I64,
+	clip: ClipRect,
+	f: (var SurfaceRgba) -> R,
+) -> R {
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` for the synchronous duration of `f`; `SurfaceRgba.New`
+		// validates dimensions against `pixels.Len()` before applying `clip`.
+		var surf = unsafe {
+			SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		surf.SetClip(clip)
+		f(var surf)
+	}
+}
+
+/// Safely pins `pixels` with a custom row `stride` and invokes `f` with a bounds-validated `SurfaceRgba`.
+pub fun WithSurfaceRgbaStride[R](
+	pixels: List[U32],
+	width: I64,
+	height: I64,
+	stride: I64,
+	f: (var SurfaceRgba) -> R,
+) -> R {
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` for the synchronous duration of `f`; `NewWithStride`
+		// validates `stride >= width` and clamps `validH` strictly within `pixels.Len()`.
+		let slice = unsafe { MutSlice[U32].FromRaw(pixels.AsPtr(), pixels.Len()) }
+		var surf = SurfaceRgba.NewWithStride(slice, width, height, stride)
+		f(var surf)
+	}
+}
+
+/// Safely pins a `List[U16]` RGB565 buffer and invokes `f` with a bounds-validated `Surface565`.
+pub fun WithSurface565[R](pixels: List[U16], width: I64, height: I64, f: (var Surface565) -> R) -> R {
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` for the synchronous duration of `f`; `Surface565.New`
+		// validates dimensions strictly against `pixels.Len()`.
+		var surf = unsafe {
+			Surface565.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		f(var surf)
+	}
+}
+
+/// Safely pins a `List[U8]` 1-bit mono buffer and invokes `f` with a bounds-validated `SurfaceMono`.
+pub fun WithSurfaceMono[R](buf: List[U8], width: I64, height: I64, layout: MonoLayout, f: (var SurfaceMono) -> R) -> R {
+	fixed (buf) {
+		// SAFETY: `buf` is pinned by `fixed` for the synchronous duration of `f`; `NewWithLayout`
+		// validates dimensions strictly against `buf.Len()`.
+		let slice = unsafe { MutSlice[U8].FromRaw(buf.AsPtr(), buf.Len()) }
+		var surf = SurfaceMono.NewWithLayout(slice, width, height, layout)
+		f(var surf)
+	}
+}
+
+def SurfaceRgba {
+	/// Safe scoped wrapper pinning `pixels` and invoking `f` with a `SurfaceRgba` (`stride == width`).
+	pub fun WithList[R](pixels: List[U32], width: I64, height: I64, f: (var SurfaceRgba) -> R) -> R {
+		WithSurfaceRgba(pixels, width, height, f)
+	}
+
+	/// Safe scoped wrapper pinning `pixels` with active `clip` and invoking `f` with a `SurfaceRgba`.
+	pub fun WithListClipped[R](
+		pixels: List[U32],
+		width: I64,
+		height: I64,
+		clip: ClipRect,
+		f: (var SurfaceRgba) -> R,
+	) -> R {
+		WithSurfaceRgbaClipped(pixels, width, height, clip, f)
+	}
+}
+
+def CanvasRgba {
+	/// Wraps an existing `List[U32]` pixel buffer into a `CanvasRgba` without copying.
+	/// Clamps dimensions to `(0, 0)` when `width <= 0`, `height <= 0`, or `pixels.Len() < width * height`.
+	pub fun FromList(pixels: List[U32], width: I64, height: I64) -> CanvasRgba {
+		let validH = ComputeValidHeight(pixels.Len(), width, height, width)
+		let validW = if validH > 0 { width } else { 0 }
+		CanvasRgba{
+			width: validW
+			height: validH
+			clip: ClipRect.New(0, 0, validW, validH)
+			pixels: pixels
+		}
+	}
+
+	/// Safely pins this canvas's backing pixel buffer with its active clip and invokes `f`.
+	pub fun WithSurface[R](self, f: (var SurfaceRgba) -> R) -> R {
+		WithSurfaceRgbaClipped(self.pixels, self.width, self.height, self.clip, f)
+	}
+}

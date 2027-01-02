@@ -25,6 +25,8 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 - **3-Tier SIMD Span Fill, Copy & Bit-Exact `F32x4` Porter-Duff `SrcOver`**:
   - `U8x32` (AVX2 on x86_64) + 64B-unrolled `U8x16` (NEON / SSE4.2 / WASM32) + scalar fallback for span fill & blit copy.
   - 4-pixel hardware `F32x4.Fma` straight-alpha `SrcOver` (`BlendRect`, `BlitAlpha`, `BlitRgbaBuffer`, `BlitAlphaMask`, semi-transparent `*AA` spans) — mathematically 0-mismatch bit-exact to `Div255Fast` across all 16,777,216 `(s, d, a)` combinations.
+- **Safe Hosted `List`-Backed Surface API (`src/surface_list.lin`, `v0.4.0`)**:
+  - `AllocRgbaList(width, height, fill)` (overflow-safe, anti-DoS bounded SIMD-filled `List[U32]`), `WithSurfaceRgba`, `WithSurfaceRgbaClipped`, `WithSurfaceRgbaStride`, `SurfaceRgba.WithList`, `SurfaceRgba.WithListClipped`, `CanvasRgba.FromList`, `CanvasRgba.WithSurface`, `WithSurface565`, and `WithSurfaceMono` let hosted callers (such as `gui`) render directly onto `List` framebuffers with **zero `unsafe` blocks** and zero copies.
 - **Hosted Convenience Canvases & PPM Snapshots**:
   - `CanvasRgba` and `Canvas565` wrappers with `ToPpmP3()` (ASCII) and `ToPpmP6()` (binary) Netpbm exporters for visual debugging and golden snapshot tests.
   - `Pixels()` returns an independent snapshot copy of the canvas pixel buffer; mutating the returned list never affects the canvas, and later canvas edits never alter previously returned snapshots.
@@ -33,7 +35,7 @@ Zero-dependency 2D software framebuffer, `@NoGC` raster primitives (`RGB565` / `
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.3.2"
+"lin-community/draw2d" = "0.4.0"
 ```
 
 ```bash
@@ -87,22 +89,22 @@ See [examples/pocket_ui.lin](examples/pocket_ui.lin) for a full 480×800 handhel
 - **Use `BlitAlphaMask` with `lin-community/font`**: For crisp CJK and vector typography, rasterize 4×4 supersampled grayscale glyph masks with `lin-community/font` and blend them onto `SurfaceRgba` / `CanvasRgba` via `BlitAlphaMask` or `BlitAlphaMaskStride`. Reserve the built-in 5×7 font for bare-metal OLEDs and tiny debug HUDs.
 - **Enable HiDPI / DPI-Aware windows on Windows & macOS**: When presenting a `draw2d` software framebuffer through SDL3/desktop backends, enable Windows DPI-Awareness and pass `SDL_WINDOW_HIGH_PIXEL_DENSITY` so Windows does not bitmap-blur the rendered UI. Scale sharp retro pixel screens with `BlitScaledNearest` and smooth artwork/avatars with `BlitScaledBilinear`.
 
-## Performance Benchmarks (`aarch64-macos`, `Lin 0.22.0 --opt speed`, `v0.3.2`)
+## Performance Benchmarks (`aarch64-macos`, `Lin 0.22.0 --opt speed`, `v0.4.0`)
 
-Measured with `lin bench --opt speed --time 100ms --samples 3 .` on `aarch64-macos` (`Lin 0.22.0`, 100% `@NoGC`, `0 B/op`, `0 allocs/op`, 0-mismatch bit-exact output):
+Measured with `lin bench --opt speed --time 150ms --samples 5 .` on `aarch64-macos` (`Lin 0.22.0`, 100% `@NoGC`, `0 B/op`, `0 allocs/op`, 0-mismatch bit-exact output):
 
-| Benchmark | Median (`v0.3.2`) | Throughput | Allocations |
+| Benchmark | Median (`v0.4.0`) | Throughput | Allocations |
 | :--- | ---: | ---: | ---: |
-| `BenchFillRectRgba512` (512×512 solid fill) | `8.5 µs` | `115.52 GB/s` | `0 B/op` |
-| `BenchClearRgba800x480` (800×480 clear) | `14.3 µs` | `100.31 GB/s` | `0 B/op` |
-| `BenchBlitOpaque256` (256×256 opaque blit) | `5.1 µs` | `47.71 GB/s` | `0 B/op` |
-| `BenchPpmP6ExportReuse` (PPM P6 export) | `8.4 µs` | `1.37 GB/s` | `0 B/op` |
-| `BenchPathStrokeRgba` (path stroke) | `11.9 µs` | - | `0 B/op` |
-| `BenchBlitRgbaBufferAlpha256` (256×256 alpha blit) | `115.4 µs` | `2.12 GB/s` | `0 B/op` |
-| `BenchBlendRectAlpha512` (512×512 constant SrcOver) | `307.2 µs` | `3.18 GB/s` | `0 B/op` |
-| `BenchPocketUiFrame480x800` (full 480×800 UI frame) | `967.8 µs` | - | `0 B/op` |
-| `BenchBlitScaledBilinear256to512` (256→512 bilinear) | `2.7 ms` | `375.8 MB/s` | `0 B/op` |
-| `BenchDrawLineAADiagonal800` (64× diag 800×600) | `10.5 ms` | - | `0 B/op` |
+| `BenchFillRectRgba512` (512×512 solid fill) | `10.6 µs` | `92.56 GB/s` | `0 B/op` |
+| `BenchClearRgba800x480` (800×480 clear) | `11.7 µs` | `122.73 GB/s` | `0 B/op` |
+| `BenchBlitOpaque256` (256×256 opaque blit) | `3.8 µs` | `64.11 GB/s` | `0 B/op` |
+| `BenchPpmP6ExportReuse` (PPM P6 export) | `7.5 µs` | `1.52 GB/s` | `0 B/op` |
+| `BenchPathStrokeRgba` (path stroke) | `11.7 µs` | - | `0 B/op` |
+| `BenchBlitRgbaBufferAlpha256` (256×256 alpha blit) | `116.0 µs` | `2.10 GB/s` | `0 B/op` |
+| `BenchBlendRectAlpha512` (512×512 constant SrcOver) | `318.8 µs` | `3.06 GB/s` | `0 B/op` |
+| `BenchPocketUiFrame480x800` (full 480×800 UI frame) | `937.5 µs` | - | `0 B/op` |
+| `BenchBlitScaledBilinear256to512` (256→512 bilinear) | `2.3 ms` | `431.7 MB/s` | `0 B/op` |
+| `BenchDrawLineAADiagonal800` (64× diag 800×600) | `11.0 ms` | - | `0 B/op` |
 
 ## Known Limitations
 

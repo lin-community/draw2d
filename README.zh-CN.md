@@ -25,6 +25,8 @@
 - **三档 SIMD 填充/拷贝与比特精确 `F32x4` Porter-Duff `SrcOver`**：
   - `U8x32`（x86_64 AVX2）+ 64 字节展开 `U8x16`（NEON / SSE4.2 / WASM32）+ 标量回退。
   - 4 像素硬件 `F32x4.Fma` 直通 Alpha `SrcOver`（覆盖 `BlendRect`、`BlitAlpha`、`BlitRgbaBuffer`、`BlitAlphaMask` 与半透明 `*AA` 图元）——在全部 16,777,216 组 `(s, d, a)` 组合上与 `Div255Fast` 零误差比特一致。
+- **安全宿主 `List` 表面封装（`src/surface_list.lin`，`v0.4.0`）**：
+  - 提供 `AllocRgbaList`（防溢出与防 DoS 上限 SIMD 填充）、`WithSurfaceRgba`、`WithSurfaceRgbaClipped`、`WithSurfaceRgbaStride`、`SurfaceRgba.WithList`、`SurfaceRgba.WithListClipped`、`CanvasRgba.FromList`、`CanvasRgba.WithSurface`、`WithSurface565` 与 `WithSurfaceMono`，使宿主调用方（如 `gui`）能够**零 `unsafe`、零拷贝**直接渲染至 `List` 帧缓冲。
 - **宿主便捷画布与 PPM 快照导出**：
   - `CanvasRgba` 与 `Canvas565` 封装提供 `ToPpmP3()`（ASCII）与 `ToPpmP6()`（二进制）Netpbm 导出器，便于可视化调试与黄金快照测试。
   - `Pixels()` 返回画布像素缓冲的独立快照副本；修改返回列表不会影响画布，后续画布编辑也不会改动先前返回的快照。
@@ -35,7 +37,7 @@
 
 ```toml
 [dependencies]
-"lin-community/draw2d" = "0.3.2"
+"lin-community/draw2d" = "0.4.0"
 ```
 
 ```bash
@@ -90,22 +92,22 @@ pub fun RenderOledFrame() -> U8 {
 - **搭配 `lin-community/font` 使用 `BlitAlphaMask`**：渲染中文或矢量抗锯齿文字时，使用 `lin-community/font` 生成 4×4 超采样灰度字形掩码，再通过 `BlitAlphaMask` / `BlitAlphaMaskStride` 合成至 `SurfaceRgba` 或 `CanvasRgba`；内置 5×7 点阵仅推荐用于裸机 OLED 或极简调试 HUD。
 - **Windows / 桌面窗口开启 HiDPI / DPI-Aware**：在 Windows 桌面后端展示 `draw2d` 软件帧缓冲时，请务必开启 Windows DPI-Aware（如 SDL3 的 `SDL_WINDOW_HIGH_PIXEL_DENSITY`），防止系统位图拉伸导致文字和线条发糊。复古像素游戏画面使用 `BlitScaledNearest` 做整数倍锐利放大，头像或背景使用 `BlitScaledBilinear` 平滑缩放。
 
-## 性能基准（`aarch64-macos`，`Lin 0.22.0 --opt speed`，`v0.3.2`）
+## 性能基准（`aarch64-macos`，`Lin 0.22.0 --opt speed`，`v0.4.0`）
 
-于 `aarch64-macos` 上使用 `lin bench --opt speed --time 100ms --samples 3 .` 实测（`Lin 0.22.0`，100% `@NoGC`，`0 B/op`，`0 allocs/op`，输出与标量零误差比特一致）：
+于 `aarch64-macos` 上使用 `lin bench --opt speed --time 150ms --samples 5 .` 实测（`Lin 0.22.0`，100% `@NoGC`，`0 B/op`，`0 allocs/op`，输出与标量零误差比特一致）：
 
-| 基准项 | 中位数（`v0.3.2`） | 吞吐 | 内存分配 |
+| 基准项 | 中位数（`v0.4.0`） | 吞吐 | 内存分配 |
 | :--- | ---: | ---: | ---: |
-| `BenchFillRectRgba512`（512×512 实心填充） | `8.5 µs` | `115.52 GB/s` | `0 B/op` |
-| `BenchClearRgba800x480`（800×480 清屏） | `14.3 µs` | `100.31 GB/s` | `0 B/op` |
-| `BenchBlitOpaque256`（256×256 不透明 Blit） | `5.1 µs` | `47.71 GB/s` | `0 B/op` |
-| `BenchPpmP6ExportReuse`（PPM P6 导出） | `8.4 µs` | `1.37 GB/s` | `0 B/op` |
-| `BenchPathStrokeRgba`（路径描边） | `11.9 µs` | - | `0 B/op` |
-| `BenchBlitRgbaBufferAlpha256`（256×256 变 Alpha） | `115.4 µs` | `2.12 GB/s` | `0 B/op` |
-| `BenchBlendRectAlpha512`（512×512 常量 SrcOver） | `307.2 µs` | `3.18 GB/s` | `0 B/op` |
-| `BenchPocketUiFrame480x800`（完整 480×800 掌机界面帧） | `967.8 µs` | - | `0 B/op` |
-| `BenchBlitScaledBilinear256to512`（256→512 双线性缩放） | `2.7 ms` | `375.8 MB/s` | `0 B/op` |
-| `BenchDrawLineAADiagonal800`（64× 对角线 800×600） | `10.5 ms` | - | `0 B/op` |
+| `BenchFillRectRgba512`（512×512 实心填充） | `10.6 µs` | `92.56 GB/s` | `0 B/op` |
+| `BenchClearRgba800x480`（800×480 清屏） | `11.7 µs` | `122.73 GB/s` | `0 B/op` |
+| `BenchBlitOpaque256`（256×256 不透明 Blit） | `3.8 µs` | `64.11 GB/s` | `0 B/op` |
+| `BenchPpmP6ExportReuse`（PPM P6 导出） | `7.5 µs` | `1.52 GB/s` | `0 B/op` |
+| `BenchPathStrokeRgba`（路径描边） | `11.7 µs` | - | `0 B/op` |
+| `BenchBlitRgbaBufferAlpha256`（256×256 变 Alpha） | `116.0 µs` | `2.10 GB/s` | `0 B/op` |
+| `BenchBlendRectAlpha512`（512×512 常量 SrcOver） | `318.8 µs` | `3.06 GB/s` | `0 B/op` |
+| `BenchPocketUiFrame480x800`（完整 480×800 掌机界面帧） | `937.5 µs` | - | `0 B/op` |
+| `BenchBlitScaledBilinear256to512`（256→512 双线性缩放） | `2.3 ms` | `431.7 MB/s` | `0 B/op` |
+| `BenchDrawLineAADiagonal800`（64× 对角线 800×600） | `11.0 ms` | - | `0 B/op` |
 
 ## 已知限制
 

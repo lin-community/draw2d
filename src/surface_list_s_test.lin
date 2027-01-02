@@ -1,0 +1,119 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestSafeListSurfaceApiZeroUnsafe(t: ^testing.Test) {
+	// Overflow-safe AllocRgbaList boundaries.
+	t.Equal(AllocRgbaList(0, 10, COLOR_RED).Len(), 0, "zero width returns empty")
+	t.Equal(AllocRgbaList(-4, 10, COLOR_RED).Len(), 0, "negative width returns empty")
+	t.Equal(AllocRgbaList(0x40000000, 0x40000000, COLOR_RED).Len(), 0, "overflow width*height returns empty")
+
+	let px = AllocRgbaList(32, 24, COLOR_BLACK)
+	t.Equal(px.Len(), 32 * 24, "allocated 32x24 pixels")
+	t.Equal(px[0], COLOR_BLACK, "filled initial pixel")
+	t.Equal(px[32 * 24 - 1], COLOR_BLACK, "filled final pixel")
+
+	// Mutate via SurfaceRgba.WithList without any unsafe block.
+	let centerPx = SurfaceRgba.WithList(px, 32, 24) { var surf =>
+		surf.FillRect(4, 4, 10, 8, COLOR_CYAN)
+		surf.BlendRect(6, 6, 6, 4, Rgba(255, 0, 0, 128))
+		surf.DrawLineAA(0.0, 0.0, 31.0, 23.0, 1.5, COLOR_WHITE)
+		surf.GetPixel(8, 7)
+	}
+	t.Equal(px[7 * 32 + 8], centerPx, "WithList mutated backing List[U32] in place")
+	t.Assert(centerPx != COLOR_BLACK, "center pixel modified")
+
+	// Scoped clip helper keeps draws strictly inside clip rect.
+	SurfaceRgba.WithListClipped(px, 32, 24, ClipRect.New(20, 12, 4, 4)) { var surf => surf.FillRect(0, 0, 32, 24, COLOR_GREEN) }
+	t.Equal(px[13 * 32 + 21], COLOR_GREEN, "inside clip filled green")
+	t.Assert(px[0] != COLOR_GREEN, "outside clip untouched")
+
+	// Custom stride helper.
+	let strided = AllocRgbaList(40, 10, COLOR_BLACK)
+	WithSurfaceRgbaStride(strided, 20, 10, 40) { var surf => surf.FillRect(0, 0, 20, 10, COLOR_YELLOW) }
+	t.Equal(strided[0], COLOR_YELLOW, "stride active area filled")
+	t.Equal(strided[25], COLOR_BLACK, "stride padding untouched")
+
+	// CanvasRgba.FromList shares backing buffer and validates undersized dimensions fail-closed.
+	let undersized = CanvasRgba.FromList(AllocRgbaList(2, 2, COLOR_BLACK), 100, 100)
+	t.Equal(undersized.Width(), 0, "undersized FromList clamped width to 0")
+	t.Equal(undersized.Height(), 0, "undersized FromList clamped height to 0")
+
+	var canvas = CanvasRgba.FromList(px, 32, 24)
+	canvas.SetClip(ClipRect.New(0, 0, 8, 8))
+	let sampled = canvas.WithSurface { var surf =>
+		surf.FillRect(0, 0, 32, 24, COLOR_RED)
+		surf.GetPixel(2, 2)
+	}
+	t.Equal(sampled, COLOR_RED, "CanvasRgba.WithSurface respected clip")
+	t.Equal(px[2 * 32 + 2], COLOR_RED, "CanvasRgba.FromList shares backing list")
+
+	// Safe RGB565 and Mono1 helpers.
+	let px565: List[U16] = List[U16].WithCapacity(16 * 8)
+	var i = 0
+	for i < 16 * 8 {
+		px565.Push(0u16)
+		i += 1
+	}
+	WithSurface565(px565, 16, 8) { var s565 => s565.FillRect(2, 2, 4, 4, Rgb888To565(255, 0, 0)) }
+	t.Assert(px565[3 * 16 + 3] != 0u16, "WithSurface565 wrote pixel")
+
+	let monoBuf: List[U8] = List[U8].WithCapacity(16)
+	i = 0
+	for i < 16 {
+		monoBuf.Push(0u8)
+		i += 1
+	}
+	WithSurfaceMono(monoBuf, 16, 8, .RowMajor) { var sm => sm.FillRect(0, 0, 8, 4, true) }
+	t.Assert(monoBuf[0] != 0u8, "WithSurfaceMono wrote bits")
+}
+
+@Test
+fun TestDraw2dChaosBoundsAndConcurrentRace(t: ^testing.Test) {
+	// Pathological coordinates, negative/huge sizes, NaN AA coords must never panic.
+	let px = AllocRgbaList(16, 16, COLOR_BLACK)
+	let nan = 0.0 / 0.0
+	WithSurfaceRgba(px, 16, 16) { var surf =>
+		surf.FillRect(-1000, -1000, 2000, 2000, COLOR_BLUE)
+		surf.BlendRect(100, 100, -50, -50, Rgba(255, 0, 0, 128))
+		surf.DrawLineAA(nan, 0.0, 10.0, 10.0, 2.0, COLOR_WHITE)
+		surf.FillCircleAA(nan, nan, -5.0, COLOR_WHITE)
+		surf.StrokeRoundedRectAA(-10.0, -10.0, 50.0, 50.0, 999.0, 2.0, COLOR_GREEN)
+		let emptyMask: List[U8] = []
+		surf.BlitAlphaMask(0, 0, emptyMask.AsSlice(), 10, 10, COLOR_WHITE)
+	}
+	t.Equal(px.Len(), 256, "chaos bounds left buffer intact")
+
+	// 4 concurrent workers rendering via safe List-backed surfaces under --race.
+	let tasks: List[Task[U32]] = []
+	var wid = 0
+	for wid < 4 {
+		let lane = wid
+		let task = spawn {
+			let buf = AllocRgbaList(64, 64, Rgba(lane * 40, 20, 40, 255))
+			SurfaceRgba.WithList(buf, 64, 64) { var s =>
+				var k = 0
+				for k < 25 {
+					s.FillRoundedRectAA(
+						(k % 8) as F64 * 4.0,
+						(k / 8) as F64 * 6.0,
+						24.0,
+						16.0,
+						4.0,
+						Rgba(200, 120, 60, 180),
+					)
+					k += 1
+				}
+				s.GetPixel(12, 12)
+			}
+		}
+		tasks.Push(task)
+		wid += 1
+	}
+	var i = 0
+	for i < tasks.Len() {
+		t.Assert(tasks[i].Join() != 0u32, "concurrent draw2d worker completed")
+		i += 1
+	}
+}
